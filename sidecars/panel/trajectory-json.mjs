@@ -107,11 +107,21 @@ export class TrajectoryJson {
      }
     }
    }
-   if(f.node===chatModelNode&&f.out&&Array.isArray(f.out.retryInfos)){
-    const attempts=f.out.retryInfos.filter(info=>info?.usage);
-    if(attempts.length<=1){
-     this.retained=Math.max(0,this.retained-retainedSize(f.out.retryInfos));
-     delete f.out.retryInfos;
+   if(f.node===chatModelNode&&f.out){
+    if(Array.isArray(f.out.retryInfos)){
+     const attempts=f.out.retryInfos.filter(info=>info?.usage);
+     if(attempts.length<=1){
+      this.retained=Math.max(0,this.retained-retainedSize(f.out.retryInfos));
+      delete f.out.retryInfos;
+     }
+    }
+    const u=f.out.usage;
+    if(u&&typeof u==='object'){
+     if(u.responseId&&Object.hasOwn(u,'messageId')){this.retained=Math.max(0,this.retained-retainedSize(u.messageId));delete u.messageId;}
+     if(f.out.modelDisplayName&&f.out.responseModel){
+      if(Object.hasOwn(f.out,'model')){this.retained=Math.max(0,this.retained-retainedSize(f.out.model));delete f.out.model;}
+      if(Object.hasOwn(u,'model')){this.retained=Math.max(0,this.retained-retainedSize(u.model));delete u.model;}
+     }
     }
    }
    this.finishValue(f.node===presence?true:f.node===calls?(f.count?[{}]:[]):f.out||DROP);return;

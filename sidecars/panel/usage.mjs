@@ -9,7 +9,7 @@ const HASH=/^[a-f0-9]{64}$/,GUID=/^[a-f0-9-]{36}$/i;
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const keys=['uncached','cacheRead','cacheWrite','output'];
 const cleanModel=value=>String(value||'Unknown').replace(/[\x00-\x1f\x7f]/g,'').slice(0,120);
-const stamp=value=>typeof value==='string'&&/^20\d\d-\d\d-\d\dT/.test(value)&&Number.isFinite(Date.parse(value))?Date.parse(value):null;
+const stamp=value=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=946684800000?value:typeof value==='string'&&/^20\d\d-\d\d-\d\dT/.test(value)&&Number.isFinite(Date.parse(value))?Date.parse(value):null;
 const sum=r=>keys.reduce((n,k)=>n+(r[k]??0),0);
 const roundUsd=n=>Number((Number.isFinite(n)?n:0).toFixed(4));
 const dateFormatters=new Map();
@@ -35,7 +35,7 @@ export function usageRecords(raw,conversationId){
     // Empty failed-attempt records have no reported consumption.
     if([uncached,read,write,output].every(n=>n===null||n===0))continue;
     const planners=(g.stepIndices||[]).map(i=>Number.isInteger(i)&&i>=0?steps[i]:null).filter(s=>/PLANNER_RESPONSE/.test(String(s?.type||'')));
-    const times=planners.map(s=>stamp(s.metadata?.createdAt)).filter(t=>t!==null);
+    const times=planners.map(s=>stamp(s.metadata?.c??s.metadata?.createdAt)).filter(t=>t!==null);
     const at=stamp(chat.chatStartMetadata?.createdAt)??(times.length?Math.min(...times):null);
     const identity=u.responseId?`response:${u.apiProvider||''}:${u.responseId}`:u.messageId?`message:${u.apiProvider||''}:${u.messageId}`:
       `fallback:${conversationId}:${JSON.stringify(g.stepIndices||[index])}:${at??'undated'}`;

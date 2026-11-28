@@ -165,3 +165,57 @@ test('aborting one waiter cancels only that caller while keeping shared waiters 
  await assert.rejects(p3,e=>e.name==='AbortError');
  assert.equal(abortedSignal,true);
 });
+test('historical steps and non-tail generator context metadata compact losslessly with exact metrics and usage parity',async()=>{
+ const {trajectoryMetrics}=await import('../metrics.mjs');
+ const {usageRecords}=await import('../usage.mjs');
+ const {client,state}=fixture();
+ const rawSteps=[],rawGens=[];
+ const baseMs=Date.parse('2026-11-28T01:00:00Z');
+ for(let r=0;r<12;r++){
+  const uIdx=rawSteps.length;
+  rawSteps.push({type:'CORTEX_STEP_TYPE_USER_INPUT'});
+  const pIdx=rawSteps.length;
+  rawSteps.push({type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',status:'CORTEX_STEP_STATUS_DONE',
+   metadata:{createdAt:new Date(baseMs+r*60000).toISOString(),viewableAt:new Date(baseMs+r*60000+1000).toISOString(),finishedGeneratingAt:new Date(baseMs+r*60000+5000).toISOString()},
+   plannerResponse:{response:'ok',toolCalls:[{}]}});
+  rawSteps.push({type:'CORTEX_STEP_TYPE_RUN_COMMAND',status:'CORTEX_STEP_STATUS_DONE',
+   metadata:{startedAt:new Date(baseMs+r*60000+5000).toISOString(),completedAt:new Date(baseMs+r*60000+8000).toISOString(),toolCall:true}});
+  rawGens.push({stepIndices:[pIdx],chatModel:{modelDisplayName:'Gemini 4 Carbon (High)',responseModel:'gemini-4-carbon',streamingDuration:'3s',timeToFirstToken:'1s',
+   usage:{responseId:`req-${r}`,apiProvider:'API_PROVIDER_GOOGLE_GEMINI',inputTokens:'1000',cacheReadTokens:'9000',cacheWriteTokens:'0',outputTokens:'300',responseOutputTokens:'200',thinkingOutputTokens:'100'},
+   chatStartMetadata:{startStepIndex:uIdx,contextWindowMetadata:{estimatedTokensUsed:10000+r*500,maxContextTokens:512000,...(r===2?{tokenBreakdown:{totalTokens:11000,groups:[{type:'TOKEN_TYPE_SYSTEM_PROMPT',numTokens:2000}]}}:{})}}}});
+ }
+ state.steps=rawSteps;state.generators=rawGens;state.summary=summary(rawSteps.length,'CASCADE_RUN_STATUS_IDLE');
+ client.call=async(method,body={})=>{
+  if(method==='GetAllCascadeTrajectories')return {trajectorySummaries:{[id]:state.summary}};
+  if(method==='GetCascadeTrajectorySteps')return {steps:body.stepOffset===0?state.steps:[]};
+  return {generatorMetadata:body.generatorMetadataOffset===0?state.generators:[]};
+ };
+ const compactRaw=await client.trajectory(id);
+ const fullRaw={trajectory:{cascadeId:id,steps:rawSteps,generatorMetadata:rawGens},numTotalSteps:rawSteps.length,numTotalGeneratorMetadata:rawGens.length,status:'CASCADE_RUN_STATUS_IDLE'};
+ assert.deepEqual(trajectoryMetrics(compactRaw),trajectoryMetrics(fullRaw));
+ assert.deepEqual(usageRecords(compactRaw,id),usageRecords(fullRaw,id));
+ assert.ok(Buffer.byteLength(JSON.stringify(compactRaw))<Buffer.byteLength(JSON.stringify(fullRaw)));
+ assert.equal(compactRaw.trajectory.generatorMetadata[0].chatModel.chatStartMetadata,undefined);
+ assert.ok(compactRaw.trajectory.generatorMetadata[2].chatModel.chatStartMetadata?.contextWindowMetadata?.tokenBreakdown);
+ assert.equal(client.reader.cachedBytes,Buffer.byteLength(JSON.stringify({steps:compactRaw.trajectory.steps,generatorMetadata:compactRaw.trajectory.generatorMetadata})));
+ // Incremental append must preserve exact byte accounting and numeric parity.
+ const nextU=rawSteps.length,nextP=nextU+1;
+ state.steps=[...rawSteps,
+  {type:'CORTEX_STEP_TYPE_USER_INPUT'},
+  {type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',status:'CORTEX_STEP_STATUS_DONE',metadata:{createdAt:new Date(baseMs+12*60000).toISOString()},plannerResponse:{response:'ok'}},
+ ];
+ state.generators=[...rawGens,{stepIndices:[nextP],chatModel:{modelDisplayName:'Gemini 4 Carbon (High)',responseModel:'gemini-4-carbon',streamingDuration:'2s',timeToFirstToken:'1s',
+  usage:{responseId:'req-12',apiProvider:'API_PROVIDER_GOOGLE_GEMINI',inputTokens:'1000',cacheReadTokens:'9000',cacheWriteTokens:'0',outputTokens:'300',responseOutputTokens:'200',thinkingOutputTokens:'100'},
+  chatStartMetadata:{startStepIndex:nextU,contextWindowMetadata:{estimatedTokensUsed:16000,maxContextTokens:512000}}}}];
+ state.summary=summary(state.steps.length,'CASCADE_RUN_STATUS_IDLE','2026-11-28T02:00:00Z');
+ client.call=async(method,body={})=>{
+  if(method==='GetAllCascadeTrajectories')return {trajectorySummaries:{[id]:state.summary}};
+  if(method==='GetCascadeTrajectorySteps')return {steps:state.steps.slice(body.stepOffset)};
+  return {generatorMetadata:state.generators.slice(body.generatorMetadataOffset)};
+ };
+ const incRaw=await client.trajectory(id,{summary:state.summary});
+ const fullInc={trajectory:{cascadeId:id,steps:state.steps,generatorMetadata:state.generators},numTotalSteps:state.steps.length,numTotalGeneratorMetadata:state.generators.length,status:'CASCADE_RUN_STATUS_IDLE'};
+ assert.deepEqual(trajectoryMetrics(incRaw),trajectoryMetrics(fullInc));
+ assert.deepEqual(usageRecords(incRaw,id),usageRecords(fullInc,id));
+ assert.equal(client.reader.cachedBytes,Buffer.byteLength(JSON.stringify({steps:incRaw.trajectory.steps,generatorMetadata:incRaw.trajectory.generatorMetadata})));
+});

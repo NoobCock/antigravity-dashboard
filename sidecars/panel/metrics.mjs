@@ -40,6 +40,8 @@ export function requestCacheMetrics(usage) {
   return { inputTokens:total, cachedTokens:read, cacheWriteTokens:write, uncachedTokens:total-read-write };
 }
 
+const tsMs = v => typeof v === 'number' ? (Number.isFinite(v) ? v : NaN) : Date.parse(v || '');
+
 function unionSeconds(intervals) {
   const sorted = intervals.filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b >= a).sort((a, b) => a[0] - b[0]);
   let total = 0, start = null, end = null;
@@ -236,8 +238,12 @@ export function trajectoryMetrics(response) {
     const totalOut = output ?? ((responseTokens ?? 0) + (thinking ?? 0));
     let fullGenSeconds = null;
     for (const p of planners) {
-      const vMs = Date.parse(p?.metadata?.viewableAt || '');
-      const fMs = Date.parse(p?.metadata?.finishedGeneratingAt || '');
+      if (typeof p?.metadata?.g === 'number' && Number.isFinite(p.metadata.g) && p.metadata.g >= 250) {
+        fullGenSeconds = (fullGenSeconds ?? 0) + p.metadata.g / 1000;
+        continue;
+      }
+      const vMs = tsMs(p?.metadata?.viewableAt);
+      const fMs = tsMs(p?.metadata?.finishedGeneratingAt);
       if (Number.isFinite(vMs) && Number.isFinite(fMs) && fMs - vMs >= 250) {
         fullGenSeconds = (fullGenSeconds ?? 0) + (fMs - vMs) / 1000;
       }
@@ -274,7 +280,7 @@ export function trajectoryMetrics(response) {
   const isPlannerStep = s => PLANNER_STEP_RE.test(String(s?.type || ''));
   const isToolStep = s => !isPlannerStep(s) && (TOOL_STEP_RE.test(String(s?.type || '')) || Boolean(s?.metadata?.toolCall));
   const tools = steps.filter(isToolStep);
-  const completedToolIntervals = tools.map(s => [Date.parse(s.metadata?.startedAt || s.metadata?.createdAt), Date.parse(s.metadata?.completedAt)]);
+  const completedToolIntervals = tools.map(s => [tsMs(s.metadata?.s ?? s.metadata?.startedAt ?? s.metadata?.createdAt), tsMs(s.metadata?.e ?? s.metadata?.completedAt)]);
   const toolSeconds = unionSeconds(completedToolIntervals);
   const isRunning = /RUNNING|EXECUTING|IN_PROGRESS/i.test(String(response.status || ''));
   let activeToolStartedAt = null, activeModelStartedAt = null, liveStream = null;
@@ -329,7 +335,7 @@ export function trajectoryMetrics(response) {
       for (let i = lastUserInputStep + 1; i < steps.length; i++) {
         const s = steps[i];
         if (!isToolStep(s)) continue;
-        if (Number.isFinite(Date.parse(s.metadata?.completedAt || ''))) continue;
+        if (Number.isFinite(tsMs(s.metadata?.e ?? s.metadata?.completedAt))) continue;
         const statusStr = String(s.status || '');
         if (SETTLED_STEP_STATUS_RE.test(statusStr)) continue;
         const startedMs = Date.parse(s.metadata?.startedAt || '');

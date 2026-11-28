@@ -4,9 +4,70 @@ const settled=s=>/IDLE|DONE|COMPLETED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR/.t
 const settledStep=s=>/DONE|COMPLETED|CLEARED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR|SKIPPED/i.test(String(s||''));
 const pendingCheckpoint=s=>/CHECKPOINT/i.test(String(s?.type||''))&&(s?.status?!settledStep(s.status):Boolean((s?.metadata?.startedAt||s?.metadata?.createdAt)&&!s?.metadata?.completedAt));
 const pendingPlanner=s=>/PLANNER_RESPONSE/i.test(String(s?.type||''))&&/RUNNING|IN_PROGRESS|GENERATING|STREAMING|PENDING/i.test(String(s?.status||''))&&!s?.metadata?.finishedGeneratingAt&&!s?.metadata?.completedAt;
-const pendingTool=s=>!/PLANNER_RESPONSE/i.test(String(s?.type||''))&&!settledStep(s?.status)&&Boolean(s?.metadata&&(s.metadata.startedAt||s.metadata.createdAt)&&!s.metadata.completedAt&&
+const pendingTool=s=>!/PLANNER_RESPONSE/i.test(String(s?.type||''))&&!settledStep(s?.status)&&Boolean(s?.metadata&&(s.metadata.startedAt||s.metadata.createdAt)&&!(s.metadata.completedAt||typeof s.metadata.e==='number')&&
  (/SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL/i.test(String(s.type||''))||s.metadata.toolCall));
+const parseTs=v=>typeof v==='number'?(Number.isFinite(v)?v:NaN):Date.parse(v||'');
+const COMPACT_EMPTY=Object.freeze({});
+const COMPACT_USER_INPUT=Object.freeze({type:'USER_INPUT'});
+const COMPACT_PLANNER_PLAIN=Object.freeze({type:'PLANNER_RESPONSE'});
+const COMPACT_TOOL_ONLY_PR=Object.freeze({toolCalls:Object.freeze([Object.freeze({})])});
+const COMPACT_PLANNER_TOOL_ONLY=Object.freeze({type:'PLANNER_RESPONSE',plannerResponse:COMPACT_TOOL_ONLY_PR});
+function compactHistoricalStep(s){
+ if(!s||typeof s!=='object'||pendingCheckpoint(s)||pendingPlanner(s))return s;
+ const typeStr=String(s.type||'');
+ if(/CHECKPOINT/i.test(typeStr))return s;
+ if(/USER_INPUT/i.test(typeStr))return COMPACT_USER_INPUT;
+ const meta=s.metadata&&typeof s.metadata==='object'?s.metadata:null;
+ if(/PLANNER_RESPONSE/i.test(typeStr)){
+  const pr=s.plannerResponse;
+  const toolOnly=Boolean(pr&&typeof pr==='object'&&Array.isArray(pr.toolCalls)&&pr.toolCalls.length>0&&!String(pr.response||'').trim());
+  const c=parseTs(meta?.c??meta?.createdAt);
+  const g=typeof meta?.g==='number'&&Number.isFinite(meta.g)
+   ?meta.g
+   :(()=>{const v=parseTs(meta?.viewableAt),f=parseTs(meta?.finishedGeneratingAt);return Number.isFinite(v)&&Number.isFinite(f)&&f-v>=250?f-v:NaN;})();
+  const hasC=Number.isFinite(c),hasG=Number.isFinite(g)&&g>=250;
+  if(!hasC&&!hasG)return toolOnly?COMPACT_PLANNER_TOOL_ONLY:COMPACT_PLANNER_PLAIN;
+  const cm=hasC&&hasG?{c,g}:hasC?{c}:{g};
+  return toolOnly?{type:'PLANNER_RESPONSE',metadata:cm,plannerResponse:COMPACT_TOOL_ONLY_PR}:{type:'PLANNER_RESPONSE',metadata:cm};
+ }
+ const isTool=/SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL/i.test(typeStr)||Boolean(meta?.toolCall);
+ if(isTool){
+  const endMs=parseTs(meta?.e??meta?.completedAt);
+  if(Number.isFinite(endMs)){
+   const startMs=parseTs(meta?.s??meta?.startedAt??meta?.createdAt);
+   return Number.isFinite(startMs)?{type:'TOOL',metadata:{s:startMs,e:endMs}}:COMPACT_EMPTY;
+  }
+  return settledStep(s.status)?COMPACT_EMPTY:s;
+ }
+ return COMPACT_EMPTY;
+}
+function compactHistoricalGenerator(g){
+ const csm=g?.chatModel?.chatStartMetadata;
+ if(!csm||typeof csm!=='object')return g;
+ if(!Object.hasOwn(csm,'contextWindowMetadata')&&!Object.hasOwn(csm,'startStepIndex')&&!Object.hasOwn(csm,'checkpointIndex'))return g;
+ if(csm.createdAt!==undefined)return {...g,chatModel:{...g.chatModel,chatStartMetadata:{createdAt:csm.createdAt}}};
+ const {chatStartMetadata:_drop,...nextChat}=g.chatModel;
+ return {...g,chatModel:nextChat};
+}
 const GUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WRAPPER_BYTES=Buffer.byteLength('{"steps":[],"generatorMetadata":[]}')-4;
+const SINGLETON_BYTES=new Map([
+ [COMPACT_EMPTY,Buffer.byteLength(JSON.stringify(COMPACT_EMPTY))],
+ [COMPACT_USER_INPUT,Buffer.byteLength(JSON.stringify(COMPACT_USER_INPUT))],
+ [COMPACT_PLANNER_PLAIN,Buffer.byteLength(JSON.stringify(COMPACT_PLANNER_PLAIN))],
+ [COMPACT_PLANNER_TOOL_ONLY,Buffer.byteLength(JSON.stringify(COMPACT_PLANNER_TOOL_ONLY))],
+]);
+const itemBytes=v=>SINGLETON_BYTES.get(v)??Buffer.byteLength(JSON.stringify(v));
+const arrayBytes=(prev,prevBytes,offset)=>{
+ if(typeof prevBytes==='number'&&prev.length-offset<=offset){
+  let b=prevBytes;
+  for(let i=offset;i<prev.length;i++)b-=itemBytes(prev[i])+(i>0?1:0);
+  return b;
+ }
+ let b=2;
+ for(let i=0;i<offset;i++)b+=itemBytes(prev[i])+(i>0?1:0);
+ return b;
+};
 const unavailable=()=>new Error('后台已重新连接，请等待刷新');
 export class TrajectoryReader {
  // Serialized statistics budget, not transcript/response size. Local resource
@@ -94,32 +155,87 @@ export class TrajectoryReader {
    }
    const steps=incremental?old.trajectory.steps.slice(0,stepOffset):[];
    const generators=incremental?old.trajectory.generatorMetadata.slice(0,metadataOffset):[];
-   let bytes=Buffer.byteLength(JSON.stringify({steps,generatorMetadata:generators}));const deadline=this.client.now()+30000;
-   const append=(target,items)=>{
-    for(const item of items){bytes+=Buffer.byteLength(JSON.stringify(item))+1;if(bytes>this.budgetBytes)throw new Error('会话统计数据超过内存预算');target.push(item);}
-   };
+   const deadline=this.client.now()+30000;
    const check=()=>{assertCurrent();if(this.client.now()>deadline)throw new Error('会话统计分页读取超时');};
+   let stepBytes=incremental?arrayBytes(old.trajectory.steps,entry.stepBytes,stepOffset):2;
+   let genBytes=incremental?arrayBytes(old.trajectory.generatorMetadata,entry.genBytes,metadataOffset):2;
+   const enforceBudget=()=>{if(WRAPPER_BYTES+stepBytes+genBytes>this.budgetBytes)throw new Error('会话统计数据超过内存预算');};
+   enforceBudget();
+   const compactStepsRange=(startIdx,endIdx)=>{
+    for(let i=startIdx;i<endIdx;i++){
+     const before=steps[i],after=compactHistoricalStep(before);
+     if(after!==before){
+      stepBytes+=itemBytes(after)-itemBytes(before);
+      steps[i]=after;
+     }
+    }
+   };
+   let lastBreakdownIdx=-1;
+   for(let i=generators.length-1;i>=0;i--){if(generators[i]?.chatModel?.chatStartMetadata?.contextWindowMetadata?.tokenBreakdown){lastBreakdownIdx=i;break;}}
+   const compactGeneratorsRange=(startIdx,endIdx)=>{
+    for(let i=startIdx;i<endIdx;i++){
+     if(i===lastBreakdownIdx)continue;
+     const before=generators[i],after=compactHistoricalGenerator(before);
+     if(after!==before){
+      genBytes+=itemBytes(after)-itemBytes(before);
+      generators[i]=after;
+     }
+    }
+   };
+   const appendSteps=items=>{
+    const base=steps.length,total=base+items.length;
+    const compactBefore=Math.max(0,(count!==null?Math.max(total,count):total)-16);
+    if(compactBefore>0&&base>0)compactStepsRange(Math.max(0,base-32),Math.min(base,compactBefore));
+    for(let i=0;i<items.length;i++){
+     const idx=base+i;
+     const item=idx<compactBefore?compactHistoricalStep(items[i]):items[i];
+     stepBytes+=itemBytes(item)+(steps.length>0?1:0);
+     enforceBudget();
+     steps.push(item);
+    }
+   };
+   const appendGenerators=items=>{
+    const base=generators.length,total=base+items.length;
+    const prevBreakdownIdx=lastBreakdownIdx;
+    for(let i=items.length-1;i>=0;i--){
+     if(items[i]?.chatModel?.chatStartMetadata?.contextWindowMetadata?.tokenBreakdown){lastBreakdownIdx=base+i;break;}
+    }
+    const compactBefore=total-2;
+    if(prevBreakdownIdx>=0&&prevBreakdownIdx!==lastBreakdownIdx&&prevBreakdownIdx<base&&prevBreakdownIdx<compactBefore){
+     compactGeneratorsRange(prevBreakdownIdx,prevBreakdownIdx+1);
+    }
+    if(compactBefore>0&&base>0)compactGeneratorsRange(Math.max(0,base-4),Math.min(base,compactBefore));
+    for(let i=0;i<items.length;i++){
+     const idx=base+i;
+     const item=(idx<compactBefore&&idx!==lastBreakdownIdx)?compactHistoricalGenerator(items[i]):items[i];
+     genBytes+=itemBytes(item)+(generators.length>0?1:0);
+     enforceBudget();
+     generators.push(item);
+    }
+   };
    const fetchSteps=async()=>{
     while(count===null||steps.length<count){
      check();const page=await this.client.call('GetCascadeTrajectorySteps',{cascadeId:id,stepOffset:steps.length,trajectoryVerbosity:3},true,controller.signal);check();
      const items=page.steps||[];if(!Array.isArray(items))throw new Error('会话统计分页格式无效');
-     if(!items.length){if(count===null)break;throw new Error('完整会话统计分页暂不可用');}append(steps,items);
+     if(!items.length){if(count===null)break;throw new Error('完整会话统计分页暂不可用');}appendSteps(items);
     }
    };
    const fetchGenerators=async()=>{
     for(;;){
      check();const page=await this.client.call('GetCascadeTrajectoryGeneratorMetadata',{cascadeId:id,generatorMetadataOffset:generators.length,includeMessages:false},true,controller.signal);check();
      const items=page.generatorMetadata||page.generatorMetadatas||[];if(!Array.isArray(items))throw new Error('会话统计分页格式无效');
-     if(!items.length)break;append(generators,items);
+     if(!items.length)break;appendGenerators(items);
     }
    };
    // Fetch steps and generator metadata concurrently to halve cold-load latency.
    await Promise.all([fetchSteps(),fetchGenerators()]);
+   const bytes=WRAPPER_BYTES+stepBytes+genBytes;
+   if(bytes>this.budgetBytes)throw new Error('会话统计数据超过内存预算');
    // A growing host may return newer metadata than the step-count snapshot.
    // Do not cache or persist a mixed/incomplete revision.
    if(generators.some(g=>(g.stepIndices||[]).some(i=>Number.isInteger(i)&&i>=steps.length)))throw new Error('会话仍在更新，请等待下一次刷新');
    const value={trajectory:{cascadeId:id,steps,generatorMetadata:generators},numTotalSteps:steps.length,numTotalGeneratorMetadata:generators.length,status:summary.status};
-   assertCurrent();this.cachedBytes-=entry.bytes;entry.bytes=bytes;this.cachedBytes+=bytes;
+   assertCurrent();this.cachedBytes-=entry.bytes;entry.bytes=bytes;entry.stepBytes=stepBytes;entry.genBytes=genBytes;this.cachedBytes+=bytes;
    entry.data=value;entry.summary=summary;entry.mark=mark;entry.verifiedAt=this.client.now();this.entries.delete(id);this.entries.set(id,entry);
    this.trim(id);
    return value;

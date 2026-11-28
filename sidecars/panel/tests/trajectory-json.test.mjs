@@ -115,6 +115,27 @@ test('running/generating PLANNER_RESPONSE projects live streamBytes and incomple
  assert.deepEqual(mProj,mRaw);
  assert.equal(mProj.liveTiming.activeToolStartedAt,null);
  assert.equal(mProj.liveTiming.activeModelStartedAt,'2026-11-27T13:35:44.000Z');
- assert.ok(mProj.liveStream.bytes>30);
+ assert.equal(mProj.liveStream.bytes>30,true);
  assert.equal(mProj.liveStream.hasFirstToken,true);
+});
+test('chatModel strips redundant messageId and duplicate model enums while preserving fallback identity',()=>{
+ const sample={trajectory:{cascadeId:id,steps:[
+  {type:'USER_INPUT'},
+  {type:'PLANNER_RESPONSE',metadata:{createdAt:'2026-11-28T01:00:00Z'},plannerResponse:{response:'ok'}},
+  {type:'PLANNER_RESPONSE',metadata:{createdAt:'2026-11-28T01:00:10Z'},plannerResponse:{response:'ok'}},
+ ],generatorMetadata:[
+  {stepIndices:[1],chatModel:{model:'MODEL_PLACEHOLDER_M35',modelDisplayName:'Claude Opus 4.6 (Thinking)',responseModel:'claude-opus-4-6-thinking',streamingDuration:'2s',
+   usage:{inputTokens:'100',outputTokens:'200',responseOutputTokens:'200',cacheReadTokens:'300',apiProvider:'API_PROVIDER_ANTHROPIC_VERTEX',responseId:'req_1',messageId:'msg_1',model:'MODEL_PLACEHOLDER_M35'}}},
+  {stepIndices:[2],chatModel:{model:'MODEL_PLACEHOLDER_M35',streamingDuration:'2s',
+   usage:{inputTokens:'50',outputTokens:'100',responseOutputTokens:'100',apiProvider:'API_PROVIDER_ANTHROPIC_VERTEX',messageId:'msg_only_2',model:'MODEL_PLACEHOLDER_M35'}}},
+ ]},numTotalSteps:3,numTotalGeneratorMetadata:2,status:'CASCADE_RUN_STATUS_IDLE'};
+ const projected=project(JSON.stringify(sample),23);
+ const [g0,g1]=projected.trajectory.generatorMetadata;
+ assert.equal(g0.chatModel.usage.messageId,undefined);
+ assert.equal(g0.chatModel.model,undefined);
+ assert.equal(g0.chatModel.usage.model,undefined);
+ assert.equal(g1.chatModel.usage.messageId,'msg_only_2');
+ assert.equal(g1.chatModel.model,'MODEL_PLACEHOLDER_M35');
+ assert.deepEqual(trajectoryMetrics(projected),trajectoryMetrics(sample));
+ assert.deepEqual(usageRecords(projected,id),usageRecords(sample,id));
 });
