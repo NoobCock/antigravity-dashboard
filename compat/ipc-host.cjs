@@ -1,5 +1,5 @@
 // Serialized into Antigravity's main process. Only the app's own local renderer
-// can obtain sanitized Antigrative Dashboard metrics; no API credentials enter the renderer.
+// can obtain sanitized Antigravity Dashboard metrics; no API credentials enter the renderer.
 module.exports = function installAgPulseIpc(electron, authorities) {
   const http = require('node:http');
   const fs = require('node:fs');
@@ -61,7 +61,7 @@ module.exports = function installAgPulseIpc(electron, authorities) {
       [path.join(local,'AntigravityPulse','settings.json'),s=>s.enabled===false],
       [path.join(os.homedir(),'.gemini','config','config.json'),s=>s.plugins?.['antigravity-pulse']?.enabled===false],
     ]) {
-      try {if(disabled(JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''))))return {...offline('Antigrative Dashboard 已停用'),enabled:false};}catch{}
+      try {if(disabled(JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''))))return {...offline('Antigravity Dashboard 已停用'),enabled:false};}catch{}
     }
     if (input.conversationId && !GUID.test(input.conversationId)) return offline('会话标识无效');
     const endpoints = [];
@@ -73,7 +73,7 @@ module.exports = function installAgPulseIpc(electron, authorities) {
     } catch {}
     const gateway = [...authorities].find(([key])=>key.startsWith('antigravity-pulse--panel-'))?.[1];
     if (gateway && !endpoints.includes(gateway)) endpoints.push(gateway);
-    if (!endpoints.length) return offline('等待 Antigrative Dashboard 后台启动');
+    if (!endpoints.length) return offline('等待 Antigravity Dashboard 后台启动');
     const fetchMetrics = endpoint => new Promise((resolve, reject) => {
       try {
         const url=new URL(endpoint);
@@ -93,6 +93,6 @@ module.exports = function installAgPulseIpc(electron, authorities) {
     for (const endpoint of endpoints) {
       try { return await fetchMetrics(endpoint); } catch {}
     }
-    return offline('等待 Antigrative Dashboard 重新连接');
+    return offline('等待 Antigravity Dashboard 重新连接');
   });
 };

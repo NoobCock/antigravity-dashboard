@@ -1,4 +1,4 @@
-# Antigrative Dashboard for Antigravity IDE
+# Antigravity Dashboard for Antigravity IDE
 
 The standalone **Antigravity IDE** has a separate VSIX adapter starting with
 **v0.7.0**. This targets Google's own IDE, not the Antigravity extensions in
@@ -34,8 +34,8 @@ implemented. The desktop App and CLI retain their separate installers.
 
 ## Install a downloaded VSIX
 
-Download `antigrative-dashboard-ide-0.8.5.vsix` and its `.vsix.sha256` from the
-[release](https://github.com/YOU-SHOULD-KNOW-ME/antigrative-dashboard/releases/tag/v0.8.5).
+Download `antigravity-dashboard-ide-0.8.5.vsix` and its `.vsix.sha256` from the
+[release](https://github.com/NoobCock/antigravity-dashboard/releases/latest).
 In Antigravity IDE, open Extensions, choose **Install from VSIX…** from the
 Extensions menu and select the file. No desktop App installation is required.
 
@@ -60,12 +60,12 @@ The debugger binds to localhost only; do not expose it to the network.
 
 ## Install / launch / uninstall from the source ZIP
 
-Download and extract `antigrative-dashboard-0.8.5.zip`, and download the VSIX to a
+Download and extract `antigravity-dashboard-0.8.5.zip`, and download the VSIX to a
 known location. Python 3.10+ is needed for this optional helper; it uses the IDE's
 bundled runtime and needs no separately installed Node.js or third-party packages.
 
 ```powershell
-python ide/manage.py install --exe 'D:\Antigravity IDE\Antigravity IDE.exe' --vsix 'C:\Downloads\antigrative-dashboard-ide-0.8.5.vsix'
+python ide/manage.py install --exe 'D:\Antigravity IDE\Antigravity IDE.exe' --vsix 'C:\Downloads\antigravity-dashboard-ide-0.8.5.vsix'
 python ide/manage.py launch --exe 'D:\Antigravity IDE\Antigravity IDE.exe'
 python ide/manage.py uninstall --exe 'D:\Antigravity IDE\Antigravity IDE.exe'
 ```
@@ -84,12 +84,12 @@ No proprietary app files or CSP policies are modified.
 
 ## Diagnostics and saved data
 
-Run **Antigrative Dashboard: Show IDE Status** in the command palette.
+Run **Antigravity Dashboard: Show IDE Status** in the command palette.
 Only recent health records are treated as current. Disable
-`antigrativeDashboard.ide.enabled` or uninstall the VSIX to stop the integration.
+`antigravityDashboard.ide.enabled` or uninstall the VSIX to stop the integration.
 Updates keep the extension identity, language preference and saved statistics.
 
-Data lives under the IDE's `User/globalStorage/you-should-know-me.antigrative-dashboard-ide/`:
+Data lives under the IDE's `User/globalStorage/you-should-know-me.antigravity-dashboard-ide/`:
 
 | System | Default base directory |
 | --- | --- |

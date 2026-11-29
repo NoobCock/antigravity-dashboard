@@ -5,4 +5,4 @@ if (-not $pulsePython) { throw 'Python 3.10+ is required. Install Python, then r
 $pulseArguments = @((Join-Path $PSScriptRoot 'manage.py'), 'install')
 if ($PanelOnly) { $pulseArguments += '--panel-only' }
 & $pulsePython.Source @pulseArguments
-if ($LASTEXITCODE -ne 0) { throw 'Antigrative Dashboard installation failed. See the error above.' }
+if ($LASTEXITCODE -ne 0) { throw 'Antigravity Dashboard installation failed. See the error above.' }

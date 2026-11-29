@@ -1,4 +1,4 @@
-# antigravity-dashboard
+# Antigravity Dashboard
 
 适用于 Antigravity 的状态栏与用量统计插件。
 

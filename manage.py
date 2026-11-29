@@ -1,4 +1,4 @@
-"""Dependency-free Antigrative Dashboard installer, switch, uninstaller and packager."""
+"""Dependency-free Antigravity Dashboard installer, switch, uninstaller and packager."""
 import argparse
 import hashlib
 import importlib.util
@@ -43,7 +43,7 @@ def own_plugin():
     if PLUGIN.is_symlink() or (PLUGIN.exists() and PLUGIN.resolve().parent != (HOME / '.gemini' / 'config' / 'plugins').resolve()):
         raise RuntimeError('Plugin destination must be a regular directory inside the customization root.')
     if PLUGIN.exists() and json_read(PLUGIN / 'plugin.json').get('name') != 'antigravity-pulse':
-        raise RuntimeError('Destination is not an Antigrative Dashboard installation; refusing to overwrite it.')
+        raise RuntimeError('Destination is not an Antigravity Dashboard installation; refusing to overwrite it.')
 
 def adapter():
     spec = importlib.util.spec_from_file_location('pulse_adapter', SOURCE / 'compat' / 'patch-loader.py')
@@ -69,7 +69,7 @@ def original_for_current(current):
 def set_enabled(enabled):
     own_plugin()
     if not (PLUGIN / 'plugin.json').exists():
-        raise RuntimeError('Install Antigrative Dashboard before changing its state.')
+        raise RuntimeError('Install Antigravity Dashboard before changing its state.')
     config = json_read(CONFIG)
     entry = config.setdefault('plugins', {}).setdefault('antigravity-pulse', {})
     entry['enabled'] = bool(enabled)
@@ -77,7 +77,7 @@ def set_enabled(enabled):
     settings = json_read(SETTINGS)
     settings['enabled'] = bool(enabled)
     atomic_json(SETTINGS, settings)
-    print('Antigrative Dashboard enabled.' if enabled else 'Antigrative Dashboard disabled; the toolbar hides on its next poll.')
+    print('Antigravity Dashboard enabled.' if enabled else 'Antigravity Dashboard disabled; the toolbar hides on its next poll.')
 
 def remove_verified_legacy_adapter():
     if not APP.is_file():
@@ -197,7 +197,7 @@ def uninstall():
         shutil.rmtree(resolved)
     else:
         atomic_json(SETTINGS, {'enabled': False})
-    print('Antigrative Dashboard removed. Backups and diagnostic logs are retained for recovery.')
+    print('Antigravity Dashboard removed. Backups and diagnostic logs are retained for recovery.')
     print('Fully quit and reopen Antigravity to unload the UI adapter.')
 
 def status():
@@ -211,7 +211,7 @@ def status():
 
 def package(output=None):
     version = json_read(SOURCE / 'plugin.json')['version']
-    output = Path(output) if output else SOURCE / 'dist' / f'antigrative-dashboard-{version}.zip'
+    output = Path(output) if output else SOURCE / 'dist' / f'antigravity-dashboard-{version}.zip'
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as bundle:
         for name in DIST_FILES:
@@ -224,7 +224,7 @@ def package(output=None):
                     continue
                 if file.suffix in {'.log', '.pyc'}:
                     continue
-                bundle.write(file, Path('antigrative-dashboard') / file.relative_to(SOURCE))
+                bundle.write(file, Path('antigravity-dashboard') / file.relative_to(SOURCE))
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     output.with_suffix('.zip.sha256').write_text(f'{digest}  {output.name}\n', encoding='utf-8')
     print('Package:', output)
@@ -232,7 +232,7 @@ def package(output=None):
 
 def main():
     global APP
-    parser = argparse.ArgumentParser(description='Antigrative Dashboard lifecycle manager')
+    parser = argparse.ArgumentParser(description='Antigravity Dashboard lifecycle manager')
     sub = parser.add_subparsers(dest='action', required=True)
     p = sub.add_parser('install'); group = p.add_mutually_exclusive_group()
     group.add_argument('--panel-only', action='store_true')
@@ -263,7 +263,7 @@ def main():
         elif args.action == 'status': status()
         elif args.action == 'package': package(args.output)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
-        print(f'Antigrative Dashboard: {error}', file=sys.stderr)
+        print(f'Antigravity Dashboard: {error}', file=sys.stderr)
         return 1
     return 0
 

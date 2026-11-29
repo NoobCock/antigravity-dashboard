@@ -191,7 +191,7 @@ electron_1.contextBridge.exposeInMainWorld("agPulseHost", {
   const scriptLiteral = asciiJsonString(
     `window.__agPulseUsageFactory=(${usageFn});window.__agPulseI18nFactory=(${i18nFn});window.__agPulseThemeFactory=(${themeFn});(${widgetFn})();`
   );
-  const hook = `    ${ADAPTER_MARKER}\n    ${contentsTarget}.on('dom-ready', () => {\n        void ${contentsTarget}.executeJavaScript(${scriptLiteral}).catch(() => console.warn('[Antigrative Dashboard] Widget startup failed.'));\n    });\n`;
+  const hook = `    ${ADAPTER_MARKER}\n    ${contentsTarget}.on('dom-ready', () => {\n        void ${contentsTarget}.executeJavaScript(${scriptLiteral}).catch(() => console.warn('[Antigravity Dashboard] Widget startup failed.'));\n    });\n`;
   bodies.set('dist/utils.js', Buffer.from(utils.replace(anchor, () => hook + anchor), 'utf8'));
 
   const mainBuf = bodies.get('dist/main.js');
@@ -279,7 +279,7 @@ function defaultNotify({ status, appVersion, language = 'zh-CN', env = process.e
   if (flag === '1' || flag === 'true' || flag === 'yes' || env?.NODE_TEST_CONTEXT) return;
   const zh = language === 'zh-CN';
   const ver = appVersion ? `v${appVersion}` : (zh ? '新版本' : 'latest build');
-  const title = zh ? 'Antigrative Dashboard 自动保活已完成' : 'Antigrative Dashboard Auto-Repaired';
+  const title = zh ? 'Antigravity Dashboard 自动保活已完成' : 'Antigravity Dashboard Auto-Repaired';
   const body = status === 'staged-pending-exit'
     ? (zh ? `检测到 Antigravity 已更新至 ${ver}，补丁已就绪；退出并重开 Antigravity 将自动恢复状态条。`
           : `Detected Antigravity ${ver}. Repair is staged and will apply when Antigravity restarts.`)

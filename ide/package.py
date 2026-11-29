@@ -16,7 +16,7 @@ MODULES += [f'ide/{name}' for name in ['extension.cjs', 'host.cjs', 'main.mjs', 
 
 def build(output=None):
     package = json.loads((ROOT / 'ide/package.json').read_text(encoding='utf-8'))
-    output = Path(output) if output else ROOT / 'dist' / f"antigrative-dashboard-ide-{package['version']}.vsix"
+    output = Path(output) if output else ROOT / 'dist' / f"antigravity-dashboard-ide-{package['version']}.vsix"
     files = MODULES + ['LICENSE', 'ide/README.md']
     for name in files:
         if not (ROOT / name).is_file():

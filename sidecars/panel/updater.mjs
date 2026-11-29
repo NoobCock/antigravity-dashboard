@@ -1,4 +1,4 @@
-// Dependency-free GitHub Releases (/releases/latest) auto-updater for Antigrative Dashboard.
+// Dependency-free GitHub Releases (/releases/latest) auto-updater for Antigravity Dashboard.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
@@ -231,14 +231,14 @@ async function fetchVerified(url, { fetchImpl, allowedHosts, maxBytes, headers =
 
 function selectReleaseAssets(assets) {
   if (!Array.isArray(assets)) return { zip: null, sha256: null };
-  const zip = assets.find(a => typeof a?.name === 'string' && /^antigrative-dashboard-(?!ide-).*\.zip$/i.test(a.name) && typeof a.browser_download_url === 'string') || null;
+  const zip = assets.find(a => typeof a?.name === 'string' && /^antigravity-dashboard-(?!ide-).*\.zip$/i.test(a.name) && typeof a.browser_download_url === 'string') || null;
   if (!zip) return { zip: null, sha256: null };
   const sha256 = assets.find(a => a?.name === `${zip.name}.sha256` && typeof a.browser_download_url === 'string') || null;
   return { zip, sha256 };
 }
 
 function runtimeRelativePath(zipEntryName) {
-  const prefix = 'antigrative-dashboard/';
+  const prefix = 'antigravity-dashboard/';
   if (!zipEntryName.startsWith(prefix)) return null;
   const rel = zipEntryName.slice(prefix.length);
   const parts = rel.split('/');
@@ -415,7 +415,7 @@ export class DashboardUpdater {
           maxBytes: MAX_META_BYTES,
           headers: {
             Accept: 'application/vnd.github+json',
-            'User-Agent': `Antigrative-Dashboard/${currentVersion}`,
+            'User-Agent': `Antigravity-Dashboard/${currentVersion}`,
           },
           timeoutMs: 10000,
         });
@@ -494,13 +494,13 @@ export class DashboardUpdater {
       this.busy = 'updating';
       let staging = null;
       try {
-        // Verify destination belongs to Antigrative Dashboard before touching disk.
+        // Verify destination belongs to Antigravity Dashboard before touching disk.
         const installedManifest = JSON.parse((await readFile(join(this.pluginDir, 'plugin.json'), 'utf8')).replace(/^\uFEFF/, ''));
         if (installedManifest?.name !== 'antigravity-pulse') {
-          throw new Error('Destination is not an Antigrative Dashboard installation');
+          throw new Error('Destination is not an Antigravity Dashboard installation');
         }
 
-        const headers = { 'User-Agent': `Antigrative-Dashboard/${currentVersion}` };
+        const headers = { 'User-Agent': `Antigravity-Dashboard/${currentVersion}` };
         const shaRes = await fetchVerified(state.sha256Url, {
           fetchImpl: this.fetchImpl,
           allowedHosts: TRUSTED_DOWNLOAD_HOSTS,

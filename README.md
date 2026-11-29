@@ -1,4 +1,4 @@
-# antigravity-dashboard
+# Antigravity Dashboard
 
 A status bar and token usage dashboard plugin for Antigravity.
 

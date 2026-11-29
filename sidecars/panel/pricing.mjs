@@ -606,7 +606,7 @@ export class PricingStore {
       try {
         if (typeof this.fetchImpl !== 'function') throw new Error('Fetch unavailable');
         const response = await this.fetchImpl(this.url, {
-          headers: { 'User-Agent': 'Antigrative-Dashboard/0.8.5' },
+          headers: { 'User-Agent': 'Antigravity-Dashboard/0.8.5' },
           signal: AbortSignal.timeout(8000),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);

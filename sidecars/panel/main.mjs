@@ -213,5 +213,5 @@ if (process.env.ANTIGRAVITY_SIDECAR_WEB_PORT) {
     if (!file) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'Content-Type': `${file[1]}; charset=utf-8` }); res.end(url.pathname==='/'?panelPageSource():readFileSync(join(HERE, file[0])));
   });
-  server.listen(port, '127.0.0.1', () => console.log(`Antigrative Dashboard: http://127.0.0.1:${port}`));
+  server.listen(port, '127.0.0.1', () => console.log(`Antigravity Dashboard: http://127.0.0.1:${port}`));
 }

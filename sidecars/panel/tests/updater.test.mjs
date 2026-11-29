@@ -75,24 +75,24 @@ test('compareVersions handles semver, v-prefix and prereleases', () => {
 
 test('extractZipEntries validates deflate/stored entries, CRC32 and rejects traversal', () => {
   const zip = buildZip({
-    'antigrative-dashboard/plugin.json': '{"name":"antigravity-pulse","version":"0.9.1"}',
-    'antigrative-dashboard/compat/inline-widget.cjs': '// ok',
+    'antigravity-dashboard/plugin.json': '{"name":"antigravity-pulse","version":"0.9.1"}',
+    'antigravity-dashboard/compat/inline-widget.cjs': '// ok',
   }, { method: 8 });
   const entries = extractZipEntries(zip);
-  assert.equal(entries.get('antigrative-dashboard/compat/inline-widget.cjs').toString('utf8'), '// ok');
+  assert.equal(entries.get('antigravity-dashboard/compat/inline-widget.cjs').toString('utf8'), '// ok');
 
-  const stored = buildZip({ 'antigrative-dashboard/a.txt': 'hello' }, { method: 0 });
-  assert.equal(extractZipEntries(stored).get('antigrative-dashboard/a.txt').toString('utf8'), 'hello');
+  const stored = buildZip({ 'antigravity-dashboard/a.txt': 'hello' }, { method: 0 });
+  assert.equal(extractZipEntries(stored).get('antigravity-dashboard/a.txt').toString('utf8'), 'hello');
 
-  const evil = buildZip({ 'antigrative-dashboard/../escape.txt': 'nope' }, { method: 0 });
+  const evil = buildZip({ 'antigravity-dashboard/../escape.txt': 'nope' }, { method: 0 });
   assert.throws(() => extractZipEntries(evil), /Unsafe ZIP entry path/);
 });
 
 test('parseSha256Text parses standard sha256sum output', () => {
   const digest = 'a'.repeat(64);
-  assert.deepEqual(parseSha256Text(`${digest}  antigrative-dashboard-0.9.1.zip\n`), {
+  assert.deepEqual(parseSha256Text(`${digest}  antigravity-dashboard-0.9.1.zip\n`), {
     digest,
-    filename: 'antigrative-dashboard-0.9.1.zip',
+    filename: 'antigravity-dashboard-0.9.1.zip',
   });
   assert.equal(parseSha256Text('invalid'), null);
 });
@@ -109,12 +109,12 @@ test('DashboardUpdater checks GitHub latest, verifies SHA256, updates runtime fi
     await writeFile(join(pluginDir, 'sidecars', 'panel', 'data', 'keep.json'), '{"user":true}');
 
     const zipBytes = buildZip({
-      'antigrative-dashboard/plugin.json': JSON.stringify({ name: 'antigravity-pulse', version: '0.9.1' }),
-      'antigrative-dashboard/compat/inline-widget.cjs': '// new widget 0.9.1',
-      'antigrative-dashboard/compat/runtime-ui.mjs': '// runtime 0.9.1',
-      'antigrative-dashboard/sidecars/panel/main.mjs': '// main 0.9.1',
-      'antigrative-dashboard/sidecars/panel/data/should-ignore.json': '{"evil":true}',
-      'antigrative-dashboard/README.md': 'ignored non-runtime',
+      'antigravity-dashboard/plugin.json': JSON.stringify({ name: 'antigravity-pulse', version: '0.9.1' }),
+      'antigravity-dashboard/compat/inline-widget.cjs': '// new widget 0.9.1',
+      'antigravity-dashboard/compat/runtime-ui.mjs': '// runtime 0.9.1',
+      'antigravity-dashboard/sidecars/panel/main.mjs': '// main 0.9.1',
+      'antigravity-dashboard/sidecars/panel/data/should-ignore.json': '{"evil":true}',
+      'antigravity-dashboard/README.md': 'ignored non-runtime',
     });
     const zipSha = createHash('sha256').update(zipBytes).digest('hex');
 
@@ -125,9 +125,9 @@ test('DashboardUpdater checks GitHub latest, verifies SHA256, updates runtime fi
       html_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/tag/v0.9.1',
       published_at: '2026-11-24T03:00:00Z',
       assets: [
-        { name: 'antigrative-dashboard-ide-0.9.1.vsix', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.1/antigrative-dashboard-ide-0.9.1.vsix' },
-        { name: 'antigrative-dashboard-0.9.1.zip', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.1/antigrative-dashboard-0.9.1.zip' },
-        { name: 'antigrative-dashboard-0.9.1.zip.sha256', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.1/antigrative-dashboard-0.9.1.zip.sha256' },
+        { name: 'antigravity-dashboard-ide-0.9.1.vsix', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.1/antigravity-dashboard-ide-0.9.1.vsix' },
+        { name: 'antigravity-dashboard-0.9.1.zip', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.1/antigravity-dashboard-0.9.1.zip' },
+        { name: 'antigravity-dashboard-0.9.1.zip.sha256', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.1/antigravity-dashboard-0.9.1.zip.sha256' },
       ],
     };
 
@@ -142,7 +142,7 @@ test('DashboardUpdater checks GitHub latest, verifies SHA256, updates runtime fi
         return mockResponse(302, '', { location: 'https://release-assets.githubusercontent.com/pkg/bundle.zip' });
       }
       if (url.endsWith('.zip.sha256')) {
-        return mockResponse(200, `${zipSha}  antigrative-dashboard-0.9.1.zip\n`);
+        return mockResponse(200, `${zipSha}  antigravity-dashboard-0.9.1.zip\n`);
       }
       throw new Error(`Unexpected URL: ${url}`);
     };
@@ -181,15 +181,15 @@ test('DashboardUpdater rejects SHA256 mismatch, untrusted redirect hosts, and de
     await mkdir(pluginDir, { recursive: true });
     await writeFile(join(pluginDir, 'plugin.json'), JSON.stringify({ name: 'antigravity-pulse', version: '0.9.0' }));
 
-    const badZip = buildZip({ 'antigrative-dashboard/plugin.json': '{"name":"antigravity-pulse","version":"0.9.2"}' });
+    const badZip = buildZip({ 'antigravity-dashboard/plugin.json': '{"name":"antigravity-pulse","version":"0.9.2"}' });
     const releasePayload = {
       tag_name: 'v0.9.2',
       draft: false,
       prerelease: false,
       html_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/tag/v0.9.2',
       assets: [
-        { name: 'antigrative-dashboard-0.9.2.zip', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.2/antigrative-dashboard-0.9.2.zip' },
-        { name: 'antigrative-dashboard-0.9.2.zip.sha256', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.2/antigrative-dashboard-0.9.2.zip.sha256' },
+        { name: 'antigravity-dashboard-0.9.2.zip', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.2/antigravity-dashboard-0.9.2.zip' },
+        { name: 'antigravity-dashboard-0.9.2.zip.sha256', browser_download_url: 'https://github.com/NoobCock/antigravity-dashboard/releases/download/v0.9.2/antigravity-dashboard-0.9.2.zip.sha256' },
       ],
     };
 
@@ -199,7 +199,7 @@ test('DashboardUpdater rejects SHA256 mismatch, untrusted redirect hosts, and de
       stateFile,
       fetchImpl: async url => {
         if (url.includes('/releases/latest')) return mockResponse(200, releasePayload);
-        if (url.endsWith('.sha256')) return mockResponse(200, `${'0'.repeat(64)}  antigrative-dashboard-0.9.2.zip\n`);
+        if (url.endsWith('.sha256')) return mockResponse(200, `${'0'.repeat(64)}  antigravity-dashboard-0.9.2.zip\n`);
         return mockResponse(200, badZip);
       },
       env: {},

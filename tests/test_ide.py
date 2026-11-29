@@ -33,8 +33,8 @@ class IdeTests(unittest.TestCase):
             (fixture / 'ide').mkdir()
             (fixture / 'plugin.json').write_text(json.dumps(package))
             (fixture / 'ide/package.json').write_bytes((ROOT / 'ide/package.json').read_bytes())
-            desktop_manager.package(fixture / 'dist' / f'antigrative-dashboard-{version}.zip')
-            vsix = packager.build(fixture / 'dist' / f'antigrative-dashboard-ide-{version}.vsix')
+            desktop_manager.package(fixture / 'dist' / f'antigravity-dashboard-{version}.zip')
+            vsix = packager.build(fixture / 'dist' / f'antigravity-dashboard-ide-{version}.vsix')
             self.assertEqual(len(publisher.checked_assets(fixture, 'v' + version)), 4)
             vsix.write_bytes(vsix.read_bytes() + b'tampered')
             with self.assertRaisesRegex(ValueError, 'IDE package checksum mismatch'):

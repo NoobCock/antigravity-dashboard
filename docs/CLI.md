@@ -8,7 +8,7 @@ The adapter uses the [official statusLine contract](https://antigravity.google/d
 
 ### Install and preview
 
-Included in v0.6.0 and later release ZIPs. Download the package from [GitHub Releases](https://github.com/YOU-SHOULD-KNOW-ME/antigrative-dashboard/releases), extract it, then run the commands below from the extracted project directory.
+Included in v0.6.0 and later release ZIPs. Download the package from [GitHub Releases](https://github.com/NoobCock/antigravity-dashboard/releases), extract it, then run the commands below from the extracted project directory.
 
 ![Real signed-in CLI conversation with cache percentage](assets/cli-conversation.png?v=0.8.4-cli-1)
 
@@ -22,7 +22,7 @@ python manage.py install-cli
 python manage.py status-cli
 ```
 
-Reopen `agy`. Installation copies a standalone runtime into `~/.gemini/antigravity-cli/antigrative-dashboard/` and updates only `statusLine` in `~/.gemini/antigravity-cli/settings.json`. Desktop installation is not required; desktop uninstall does not remove the CLI adapter. The runtime lives in a user directory and survives CLI binary updates. Future incompatible payload/invocation changes may still require adaptation.
+Reopen `agy`. Installation copies a standalone runtime into `~/.gemini/antigravity-cli/antigravity-dashboard/` and updates only `statusLine` in `~/.gemini/antigravity-cli/settings.json`. Desktop installation is not required; desktop uninstall does not remove the CLI adapter. The runtime lives in a user directory and survives CLI binary updates. Future incompatible payload/invocation changes may still require adaptation.
 
 An independent language choice can be saved in the command:
 
@@ -71,7 +71,7 @@ Inside `agy`, `/statusline off` suspends rendering and `/statusline on` resumes 
 python manage.py uninstall-cli
 ```
 
-The prior statusLine is backed up at `~/.gemini/antigravity-cli/.antigrative-dashboard-install.json`. Uninstall restores it only while our command is still selected; a replacement configured later is preserved. Our runtime and recovery record are removed, while unrelated CLI settings and desktop data remain. Unknown destinations, symlinks/junctions and invalid recovery records block destructive changes. A lifecycle lock blocks overlapping installation/removal; after a crash, inspect the named lock before manually removing it.
+The prior statusLine is backed up at `~/.gemini/antigravity-cli/.antigravity-dashboard-install.json`. Uninstall restores it only while our command is still selected; a replacement configured later is preserved. Our runtime and recovery record are removed, while unrelated CLI settings and desktop data remain. Unknown destinations, symlinks/junctions and invalid recovery records block destructive changes. A lifecycle lock blocks overlapping installation/removal; after a crash, inspect the named lock before manually removing it.
 
 ### Verification scope
 
@@ -83,7 +83,7 @@ Linux's third Sonnet request supplied input 182 and read 18,287 (99.0%); its thi
 
 ![真实中文 CLI 两轮对话及当前请求缓存率](assets/cli-conversation-zh.png?v=0.8.4-cli-1)
 
-从 [GitHub Releases](https://github.com/YOU-SHOULD-KNOW-ME/antigrative-dashboard/releases) 下载 v0.8.1 或更新安装包，解压后在项目目录运行以下命令。上图是 Linux CLI 1.3.3 使用 Claude Sonnet 4.6 (Thinking) 的真实中文两轮对话：上下文 6.8%，当前请求缓存率 95.4%，缓存读取 13.1K Token。英文图来自独立的英文两轮对话，缓存率为 95.7%。图片由账号遮盖后的真实终端 ANSI 输出渲染，未替换对话或统计数值；这些数值只代表截图中的请求，不是缓存率承诺。
+从 [GitHub Releases](https://github.com/NoobCock/antigravity-dashboard/releases) 下载 v0.8.1 或更新安装包，解压后在项目目录运行以下命令。上图是 Linux CLI 1.3.3 使用 Claude Sonnet 4.6 (Thinking) 的真实中文两轮对话：上下文 6.8%，当前请求缓存率 95.4%，缓存读取 13.1K Token。英文图来自独立的英文两轮对话，缓存率为 95.7%。图片由账号遮盖后的真实终端 ANSI 输出渲染，未替换对话或统计数值；这些数值只代表截图中的请求，不是缓存率承诺。
 
 通过 [Antigravity CLI 官方状态栏接口](https://antigravity.google/docs/cli/statusline/) 接入，要求 **Node.js 20+、Python 3.10+** 和支持该接口的 `agy`。Windows/Linux/macOS 共用实现；Linux/macOS 把以下 `python` 换为 `python3`。
 
@@ -103,7 +103,7 @@ python manage.py status-cli
 
 共享额度标签分别使用 **Claude #DA7756** 与 **GPT #F8FAFC 雪白色**，斜线弱化显示；仍展示官方提供的同一组共享额度，不拆成两份。终端的 `COLORFGBG` 浅色背景标志末尾为 7 或 15 时，GPT 回退为终端默认前景色，避免白字难读；没有提供该标志的浅色终端可用 `--no-color`。精确 RGB 颜色需要真彩色终端支持。额度数字和条形继续按剩余量绿、黄、红分档。
 
-配置在 `~/.gemini/antigravity-cli/settings.json` 的 `statusLine`；运行文件在 `~/.gemini/antigravity-cli/antigrative-dashboard/`；恢复记录是同级 `.antigrative-dashboard-install.json`。不改桌面配置或 App 归档；CLI 二进制更新不会覆盖用户目录中的适配器，未来接口变更仍可能需要更新。
+配置在 `~/.gemini/antigravity-cli/settings.json` 的 `statusLine`；运行文件在 `~/.gemini/antigravity-cli/antigravity-dashboard/`；恢复记录是同级 `.antigravity-dashboard-install.json`。不改桌面配置或 App 归档；CLI 二进制更新不会覆盖用户目录中的适配器，未来接口变更仍可能需要更新。
 
 **v0.8.1 新增当前请求缓存率**：第一行显示 `缓存 98.9% · 17.2K 读取`，窄终端优先保留上下文与缓存百分比。对已实测口径，在缓存写入为零时按 `缓存读取 / (输入 + 缓存读取) × 100%` 计算；不是整段对话平均值，也不代表账单折扣。具体实测模型与版本见下方。
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.2 — 2026-11-29
+
+- Rename the project, UI surfaces, CLI/IDE adapters, documentation, README previews, self-updater, and release artifacts from `Antigrative Dashboard` to `Antigravity Dashboard`.
+- Compact historical completed steps and non-tail generator context metadata in `TrajectoryReader` and strip redundant `messageId`/duplicate model fields in `TrajectoryJson` so multi-billion-token conversations stay well within the 8 MiB projected-statistics budget across account switches without falling back to stale snapshots.
+- Fix incremental polling freezes on long conversations containing historical unassociated `generatorMetadata` entries by scoping missing-`stepIndices` and pending-step rewinds to the recent mutable tail, caching usage identity hashes, switching streaming polls to lightweight `sessionOnly` updates, skipping discarded string slices in `TrajectoryJson`, and throttling DOM mutation layout checks.
+- Remove the redundant `Output (incl. thinking) ÷ gen time` / `Response ÷ stream time` footnote from the Speed card.
+
 ## 0.10.1 — 2026-11-28
 
 - Fix live timing and streaming TPS during model thinking (`CORTEX_STEP_STATUS_GENERATING`) being misclassified as `Tool time` due to historical `CLEARED` tool steps lacking `completedAt`, queued pre-execution tool calls, or concurrent background commands.
@@ -196,7 +203,7 @@
 
 ## 0.2.0
 
-- Package Antigrative Dashboard as a standalone MIT-licensed project.
+- Package Antigravity Dashboard as a standalone MIT-licensed project.
 - Add install, enable, disable, status, uninstall and release packaging commands.
 - Restore the original application on uninstall using verified archive backups.
 - Keep the compact widget beside the model selector and hide unused TPS in new chats.

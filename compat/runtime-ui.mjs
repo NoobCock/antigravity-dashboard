@@ -101,8 +101,8 @@ function rendererBridge(binding) {
   if (window.__agPulseRuntimeBridge && window.__agPulseRuntimeHost) return;
   window.__agPulseRuntimeBridge?.dispose();
   const pending = new Map(); let sequence = 0, activeMetricsId = 0;
-  const empty = () => ({ connection: 'offline', error: '等待 Antigrative Dashboard 重新连接', speed: null, groups: [], enabled: false });
-  const busy = () => ({ connection: 'stale', error: '等待 Antigrative Dashboard 重新连接', speed: null, groups: [] });
+  const empty = () => ({ connection: 'offline', error: '等待 Antigravity Dashboard 重新连接', speed: null, groups: [], enabled: false });
+  const busy = () => ({ connection: 'stale', error: '等待 Antigravity Dashboard 重新连接', speed: null, groups: [] });
   const call = (type, input) => new Promise(resolve => {
     if (type === 'metrics' && activeMetricsId && pending.has(activeMetricsId)) {
       const prev = pending.get(activeMetricsId);
@@ -129,7 +129,7 @@ function rendererBridge(binding) {
   window.__agPulseRuntimeBridge = {
     binding,
     resolve(id, result) { const item = pending.get(id); if (!item) return; clearTimeout(item.timer); pending.delete(id); if (activeMetricsId === id) activeMetricsId = 0; item.resolve(result); },
-    reconnect() { activeMetricsId = 0; for(const item of pending.values()){clearTimeout(item.timer);item.resolve({connection:'offline',error:'等待 Antigrative Dashboard 重新连接',speed:null,groups:[]});}pending.clear(); },
+    reconnect() { activeMetricsId = 0; for(const item of pending.values()){clearTimeout(item.timer);item.resolve({connection:'offline',error:'等待 Antigravity Dashboard 重新连接',speed:null,groups:[]});}pending.clear(); },
     dispose() { activeMetricsId = 0; for (const item of pending.values()) { clearTimeout(item.timer); item.resolve(empty()); } pending.clear(); delete window.__agPulseRuntimeBridge; delete window.__agPulseRuntimeHost; },
   };
   window.__agPulseRuntimeHost = host;
@@ -207,7 +207,7 @@ export class RuntimeUi {
     connection.inflight++;
     try {
       let result = {};
-      if (isMetrics) result = await this.enabled() ? await this.snapshot(validatedInput(input.input), { signal: metricsController.signal }) : { ...offline('Antigrative Dashboard 已停用'), enabled: false };
+      if (isMetrics) result = await this.enabled() ? await this.snapshot(validatedInput(input.input), { signal: metricsController.signal }) : { ...offline('Antigravity Dashboard 已停用'), enabled: false };
       else if (input.type === 'preferences' && this.preferences) {
         const value=input.input;
         if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['language','languageGuideDismissed','usageGuideDismissed'].includes(key)))throw new Error('Invalid preferences request');
@@ -240,7 +240,7 @@ export class RuntimeUi {
       await connection.command('Runtime.evaluate', { expression: this.rendererGuard('window.__agPulseRuntimeBridge?.resolve(' + input.id + ',' + JSON.stringify(result) + ')'), contextId: p.executionContextId });
     } catch (error) {
       if (isMetrics && (error?.name === 'AbortError' || input.id !== connection.latestMetricsId)) return;
-      const failure=input.type==='preferences'?{error:'Language preference could not be saved or read'}:input.type==='pricing'?{ok:false,error:'Pricing could not be updated'}:input.type==='update'?{ok:false,error:'Update check failed'}:offline('等待 Antigrative Dashboard 重新连接');
+      const failure=input.type==='preferences'?{error:'Language preference could not be saved or read'}:input.type==='pricing'?{ok:false,error:'Pricing could not be updated'}:input.type==='update'?{ok:false,error:'Update check failed'}:offline('等待 Antigravity Dashboard 重新连接');
       if(this.stopping||!await this.owns())return;
       try { await connection.command('Runtime.evaluate', { expression: this.rendererGuard('window.__agPulseRuntimeBridge?.resolve(' + input.id + ',' + JSON.stringify(failure) + ')'), contextId: p.executionContextId }); } catch { /* The next poll reconnects. */ }
     } finally {

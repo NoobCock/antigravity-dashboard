@@ -104,8 +104,8 @@ class LifecycleTests(unittest.TestCase):
         manager.package(output)
         with zipfile.ZipFile(output) as bundle:
             names = bundle.namelist()
-            self.assertIn('antigrative-dashboard/manage.py', names)
-            self.assertIn('antigrative-dashboard/LICENSE', names)
+            self.assertIn('antigravity-dashboard/manage.py', names)
+            self.assertIn('antigravity-dashboard/LICENSE', names)
             self.assertFalse(any(name.endswith(('.log', '.asar', '.pyc')) for name in names))
             self.assertFalse(any('/.git/' in name or '/__pycache__/' in name for name in names))
         self.assertTrue(output.with_suffix('.zip.sha256').exists())
@@ -122,6 +122,6 @@ class LifecycleTests(unittest.TestCase):
         with patch.multiple(manager, SOURCE=source, DIST_FILES=('plugin.json', 'sidecars')):
             manager.package(output)
         with zipfile.ZipFile(output) as bundle:
-            self.assertEqual(set(bundle.namelist()), {'antigrative-dashboard/plugin.json', 'antigrative-dashboard/sidecars/panel/main.mjs'})
+            self.assertEqual(set(bundle.namelist()), {'antigravity-dashboard/plugin.json', 'antigravity-dashboard/sidecars/panel/main.mjs'})
 
 if __name__ == '__main__': unittest.main()
