@@ -22,6 +22,7 @@ const steps={'*':stepNode};
 const schema={trajectory:{cascadeId:scalar,trajectoryId:scalar,steps,generatorMetadata:generators},steps,
  generatorMetadata:generators,generatorMetadatas:generators,status:scalar,numTotalSteps:scalar,numTotalGeneratorMetadata:scalar};
 const DROP=Symbol('discard');
+const SPECIAL_RE=/["\\\x00-\x1f]/g;
 const retainedSize=v=>typeof v==='string'?v.length*2+32:v&&typeof v==='object'?Object.values(v).reduce((s,x)=>s+retainedSize(x),96):32;
 function addUtf8Bytes(token,text){
  for(let i=0;i<text.length;i++){
@@ -171,14 +172,15 @@ export class TrajectoryJson {
   while(i<text.length){
    const t=this.token;
    if(t?.kind==='string'){
+    const keep=Boolean(t.key||t.node||t.callsFrame);
     if(t.escape===1){
      const c=text[i++];if(c==='u'){t.escape=2;t.hex='';continue;}
      const decoded={'"':'"','\\':'\\','/':'/','b':'\b','f':'\f','n':'\n','r':'\r','t':'\t'}[c];
-     if(decoded===undefined)this.fail();this.stringPart(decoded);t.escape=0;continue;
+     if(decoded===undefined)this.fail();if(keep)this.stringPart(decoded);t.escape=0;continue;
     }
-    if(t.escape===2){const c=text[i++];if(!/[0-9a-f]/i.test(c))this.fail();t.hex+=c;if(t.hex.length===4){this.stringPart(String.fromCharCode(parseInt(t.hex,16)));t.escape=0;}continue;}
-    const special=/["\\\x00-\x1f]/g;special.lastIndex=i;const hit=special.exec(text),end=hit?hit.index:text.length;
-    this.stringPart(text.slice(i,end));i=end;if(!hit)continue;
+    if(t.escape===2){const c=text[i++];if(!/[0-9a-f]/i.test(c))this.fail();t.hex+=c;if(t.hex.length===4){if(keep)this.stringPart(String.fromCharCode(parseInt(t.hex,16)));t.escape=0;}continue;}
+    SPECIAL_RE.lastIndex=i;const hit=SPECIAL_RE.exec(text),end=hit?hit.index:text.length;
+    if(keep&&end>i)this.stringPart(text.slice(i,end));i=end;if(!hit)continue;
     const c=text[i++];if(c==='"')this.endString();else if(c==='\\')t.escape=1;else this.fail();continue;
    }
    if(t?.kind==='literal'){

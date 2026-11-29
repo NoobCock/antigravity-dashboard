@@ -219,3 +219,22 @@ test('historical steps and non-tail generator context metadata compact losslessl
  assert.deepEqual(usageRecords(incRaw,id),usageRecords(fullInc,id));
  assert.equal(client.reader.cachedBytes,Buffer.byteLength(JSON.stringify({steps:incRaw.trajectory.steps,generatorMetadata:incRaw.trajectory.generatorMetadata})));
 });
+test('immutable historical generators without stepIndices do not rewind incremental metadata reads to 0',async()=>{
+ const {client,state}=fixture();
+ state.steps=[{type:'USER_INPUT',i:0}];
+ state.generators=[];
+ for(let r=0;r<10;r++){
+  const p=state.steps.length;
+  state.steps.push({type:'PLANNER_RESPONSE',i:p});
+  // Generator 1 has no stepIndices (e.g. historical compaction call), far behind the tail.
+  state.generators.push(r===1?{i:r}:{i:r,stepIndices:[p]});
+ }
+ state.summary=summary(state.steps.length,'CASCADE_RUN_STATUS_RUNNING');
+ await client.trajectory(id);
+ state.calls=[];
+ await client.trajectory(id);
+ const genCall=state.calls.find(([m])=>m==='GetCascadeTrajectoryGeneratorMetadata');
+ const stepCall=state.calls.find(([m])=>m==='GetCascadeTrajectorySteps');
+ assert.equal(genCall[1].generatorMetadataOffset,9);
+ assert.equal(stepCall[1].stepOffset,10);
+});

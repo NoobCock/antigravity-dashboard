@@ -57,7 +57,7 @@ try{
  await page.evaluate(quality=>{testQuality=quality;},quality);
  await page.waitForFunction(()=>document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('tps-last-avg').textContent.startsWith('Timing uncertain'));
  await page.keyboard.press('Escape');await page.locator('[data-card=speed]').click();
- assert.equal(await page.locator('#rate-note').textContent(),'Response ÷ stream time');
+ assert.equal(await page.locator('#rate-note').textContent(),'');
  assert.equal(await page.locator('#tps').textContent(),'—');
  await page.screenshot({path:join(repo,'.data/ide/tps-quality-en.png')});
  await page.evaluate(()=>{testQuality=null;});
@@ -67,7 +67,7 @@ try{
  await page.waitForTimeout(350);await page.locator('#card-language-zh').click();await page.waitForTimeout(150);assert.equal((await state()).lang,'zh-CN');await page.keyboard.press('Escape');
  await page.evaluate(quality=>{testQuality=quality;},quality);
  await page.waitForFunction(()=>document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('tps-last-avg').textContent.startsWith('计时异常'));
- await page.locator('[data-card=speed]').click();assert.equal(await page.locator('#rate-note').textContent(),'正文 ÷ 流式时长');
+ await page.locator('[data-card=speed]').click();assert.equal(await page.locator('#rate-note').textContent(),'');
  await page.screenshot({path:join(repo,'.data/ide/tps-quality-zh.png')});await page.keyboard.press('Escape');await page.evaluate(()=>{testQuality=null;});
  // A different child/subagent/history ID must never win over the input owner.
  await page.evaluate(other=>{const decoy={props:{cascadeId:other},__k:[]};testOwner.__k.unshift(decoy);},other);

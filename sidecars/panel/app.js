@@ -18,7 +18,7 @@ const compact=n=>typeof n!=='number'||!Number.isFinite(n)?'—':n>=1e9?`${(n/1e9
 const fmtUsd=n=>typeof n!=='number'||!Number.isFinite(n)?'—':n>=100?'$'+n.toFixed(1):n>=1?'$'+n.toFixed(2):'$'+n.toFixed(3);
 const chips = [...document.querySelectorAll('[data-card]')];
 let snapshot = null, selectedGroup = localGet('ag-pulse-group'), group = null;
-let pending = false, timer = null, serverOffset = 0, lastExpiredRefresh = 0;
+let pending = false, timer = null, serverOffset = 0, lastExpiredRefresh = 0, lastFullFetch = 0;
 let selectedCard='speed',cardMotion=null;
 let refreshRequest=null,manualRequest=null;
 let usageDashboard=null,usageGuideDismissed=false;
@@ -319,9 +319,9 @@ function render() {
   if (isModelGenerating(speed)) sampleLiveStreamingTps();
   renderTpsChart();
   updateLiveTiming();
-  const savedNote=speed?.restoredFromHistory?' '+t('savedStats',{time:speed.savedAt?language.resetDate(speed.savedAt):'—'}):'';
-  const saveWarning=snapshot.persistenceError?' '+t('saveFailed'):'';
-  $('speed-basis').textContent = (speed?.counts?.thinkingOutput > 0 ? t('allBasis') : language.rateNote(speed))+savedNote+saveWarning;
+  const savedNote=speed?.restoredFromHistory?t('savedStats',{time:speed.savedAt?language.resetDate(speed.savedAt):'—'}):'';
+  const saveWarning=snapshot.persistenceError?t('saveFailed'):'';
+  $('speed-basis').textContent = [language.rateNote(speed),savedNote,saveWarning].filter(Boolean).join(' ');
   const cache=speed?.cache;
   const context=speed?.context,hasCapacity=typeof context?.usedFraction==='number';
   $('strip-context').textContent=hasCapacity?`${Math.round(context.usedFraction*100)}%`:'—';
@@ -401,7 +401,7 @@ function refreshManually(){
     }
   })();
 }
-function refresh(force = false) {
+function refresh(force = false, opts = {}) {
   if (pending) return refreshRequest;
   pending = true;
   refreshRequest=(async()=>{
@@ -409,14 +409,29 @@ function refresh(force = false) {
     const params = new URLSearchParams();
     if (host?.conversationId) params.set('conversationId',host.conversationId);
     if (force) params.set('force','1');
+    const sessionOnly = !force && opts.sessionOnly === true && Boolean(snapshot && (snapshot.groups?.length || snapshot.usage)) && Date.now() - lastFullFetch < 15000;
+    if (sessionOnly) params.set('sessionOnly','1');
     const transport = host?.fetch ? host.fetch.bind(host) : fetch;
     const response = await transport(`/api/metrics?${params}`,{cache:'no-store'});
     if (!response.ok) throw new Error(t('panelUnavailable'));
     const value = await response.json();
     if (!['live','stale','offline'].includes(value.connection)) throw new Error(t('invalidData'));
-    snapshot = value;
-    if(Object.hasOwn(value,'theme'))themeController.setHostTheme(value.theme);
-    if(value.preferences){if(value.preferences.usageGuideDismissed===true){usageGuideDismissed=true;usageDashboard?.syncGuideDismissed();}preferences.sync(value.preferences);}
+    if (value.partial === true && snapshot) {
+      snapshot = {
+        ...snapshot,
+        connection: value.connection || snapshot.connection,
+        error: value.error ?? snapshot.error,
+        sessionError: value.sessionError ?? null,
+        serverTime: value.serverTime || snapshot.serverTime,
+        speed: value.speed ?? null,
+        persistenceError: value.persistenceError ?? snapshot.persistenceError,
+      };
+    } else {
+      lastFullFetch = Date.now();
+      snapshot = value;
+      if(Object.hasOwn(value,'theme'))themeController.setHostTheme(value.theme);
+      if(value.preferences){if(value.preferences.usageGuideDismissed===true){usageGuideDismissed=true;usageDashboard?.syncGuideDismissed();}preferences.sync(value.preferences);}
+    }
     serverOffset = Date.parse(value.serverTime) - Date.now();
     if (!Number.isFinite(serverOffset)) serverOffset = 0;
     render();
@@ -427,7 +442,7 @@ function refresh(force = false) {
     pending = false; refreshRequest=null;
     clearTimeout(timer);
     const fastPoll = !document.hidden && (selectedCard === 'speed' || snapshot?.speed?.liveTiming?.isRunning);
-    timer = setTimeout(refresh, document.hidden ? 10000 : fastPoll ? Math.max(500, sampleIntervalMs) : 2200);
+    timer = setTimeout(() => refresh(false, { sessionOnly: fastPoll }), document.hidden ? 10000 : fastPoll ? Math.max(500, sampleIntervalMs) : 2200);
   }
   })();
   return refreshRequest;

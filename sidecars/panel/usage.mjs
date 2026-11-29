@@ -7,6 +7,23 @@ import {resolveModelPricing,tokenCostUsd,canonicalModelName,modelEffortTier} fro
 import {platformPaths} from '../../compat/platform.mjs';
 const HASH=/^[a-f0-9]{64}$/,GUID=/^[a-f0-9-]{36}$/i;
 const hash=value=>createHash('sha256').update(value).digest('hex');
+const identityHashCache=new Map();
+const hashIdentity=value=>{
+  let digest=identityHashCache.get(value);
+  if(digest!==undefined)return digest;
+  digest=hash(value);
+  if(identityHashCache.size>=32768)identityHashCache.clear();
+  identityHashCache.set(value,digest);
+  return digest;
+};
+const sameRecords=(a,b)=>{
+  if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++){
+    const x=a[i],y=b[i];
+    if(x.id!==y.id||x.at!==y.at||x.model!==y.model||x.uncached!==y.uncached||x.cacheRead!==y.cacheRead||x.cacheWrite!==y.cacheWrite||x.output!==y.output||x.partial!==y.partial||x.timeBasis!==y.timeBasis)return false;
+  }
+  return true;
+};
 const keys=['uncached','cacheRead','cacheWrite','output'];
 const cleanModel=value=>String(value||'Unknown').replace(/[\x00-\x1f\x7f]/g,'').slice(0,120);
 const stamp=value=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=946684800000?value:typeof value==='string'&&/^20\d\d-\d\d-\d\dT/.test(value)&&Number.isFinite(Date.parse(value))?Date.parse(value):null;
@@ -39,7 +56,7 @@ export function usageRecords(raw,conversationId){
     const at=stamp(chat.chatStartMetadata?.createdAt)??(times.length?Math.min(...times):null);
     const identity=u.responseId?`response:${u.apiProvider||''}:${u.responseId}`:u.messageId?`message:${u.apiProvider||''}:${u.messageId}`:
       `fallback:${conversationId}:${JSON.stringify(g.stepIndices||[index])}:${at??'undated'}`;
-    const row={id:hash(identity),at,model:cleanModel(chat.modelDisplayName||chat.responseModel||u.model||chat.model),
+    const row={id:hashIdentity(identity),at,model:cleanModel(chat.modelDisplayName||chat.responseModel||u.model||chat.model),
       uncached,cacheRead:read,cacheWrite:write,output,partial:uncached===null||read===null||write===null||output===null||!cache&&uncached>0,
       timeBasis:stamp(chat.chatStartMetadata?.createdAt)!==null?'request-start':at!==null?'planner-created':'unknown'};
     const old=rows.get(row.id);
@@ -75,7 +92,7 @@ export class UsageLedger{
       const merged=new Map((previous?.records||[]).map(r=>[r.id,r]));
       for(const row of rows){const old=merged.get(row.id),record={...row,at:row.at??old?.at??null,timeBasis:row.at===null&&old?.at!==null&&old?.at!==undefined?old.timeBasis:row.timeBasis};for(const key of keys)record[key]=row[key]??old?.[key]??null;merged.set(row.id,record);}
       const records=[...merged.values()].sort((a,b)=>a.id.localeCompare(b.id));
-      if(previous&&JSON.stringify(previous.records)===JSON.stringify(records)){this.ingestMarks.set(markKey,mark);return;}
+      if(previous&&sameRecords(previous.records,records)){this.ingestMarks.set(markKey,mark);return;}
       await mkdir(join(this.directory,scope),{recursive:true});const temp=file+'.'+randomUUID()+'.tmp';
       try{await writeFile(temp,JSON.stringify({schema:1,account:scope,records}),{mode:0o600});await rename(temp,file);}
       catch(e){await unlink(temp).catch(()=>{});throw e;}

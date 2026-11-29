@@ -47,7 +47,7 @@ module.exports = function installAgPulseInlineWidget() {
     convoCache.delete(id);convoCache.set(id,speed);
     if(convoCache.size>40)convoCache.delete(convoCache.keys().next().value);
   }
-  let composer=null,layoutFrame=null;
+  let composer=null,layoutFrame=null,layoutThrottleTimer=null,lastLayoutAt=0,nativeUsageInjected=false;
   let usageDashboard=null;
   let densityFrame=null,densityMotion=null,densityProbe=null;
   const densityMedia=matchMedia('(prefers-reduced-motion: reduce)');
@@ -341,9 +341,16 @@ module.exports = function installAgPulseInlineWidget() {
     // when the sidebar is closed, without probing the native badge each frame.
     node.classList.toggle('native-no-room',room<76);
   }
-  function scheduleLayout(){
+  function scheduleLayout(throttled=false){
     if(layoutFrame!==null)return;
-    layoutFrame=requestAnimationFrame(()=>{layoutFrame=null;mount();fit();position();});
+    if(throttled&&node?.isConnected&&composer?.row?.isConnected){
+      const wait=120-(Date.now()-lastLayoutAt);
+      if(wait>0){
+        if(layoutThrottleTimer===null)layoutThrottleTimer=setTimeout(()=>{layoutThrottleTimer=null;scheduleLayout(false);},wait);
+        return;
+      }
+    }
+    layoutFrame=requestAnimationFrame(()=>{layoutFrame=null;lastLayoutAt=Date.now();mount();fit();position();});
   }
   function observeComposer(){
     resizeObserver?.disconnect();
@@ -863,7 +870,7 @@ module.exports = function installAgPulseInlineWidget() {
           <div class="metric-cell"><span class="cell-label" data-i18n="ttft">${t('ttft')}</span><strong id="ttft">—</strong></div>
           <div class="metric-cell"><span class="cell-label" data-i18n="tpsLastSession">${t('tpsLastSession')}</span><strong id="tps-last-avg">—</strong></div>
         </div>
-        <p class="footnote" id="rate-note">${t('responseBasis')}</p>
+        <p class="footnote" id="rate-note"></p>
       </div>
     </section><section class="card" id="cache-card" role="region" data-i18n-aria="cacheTitle" aria-label="Token cache" hidden>
       <div class="card-body" id="cache-card-body">
@@ -1331,7 +1338,7 @@ module.exports = function installAgPulseInlineWidget() {
         sampleLiveStreamingTps();
       }
       if(!document.hidden&&data?.speed?.liveTiming?.isRunning&&Date.now()-lastFetch>=Math.max(450,sampleIntervalMs-50)){
-        refresh();
+        refresh(false,{sessionOnly:true});
       }
     },sampleIntervalMs);
   }
@@ -1443,12 +1450,15 @@ module.exports = function installAgPulseInlineWidget() {
   const isUsageQuotaRow=g=>/%\s*left/i.test(g?.children?.[1]?.textContent||g?.textContent||'');
   function findNativeUsagePopup(){
     if(surface)return null;
-    // Defensive cleanup: never allow quota extensions inside any menu with menuitems.
-    for(const stray of document.querySelectorAll('[data-ag-pulse-quota-ext]')){
-      const hostMenu=stray.closest('[role="menu"]');
-      if(hostMenu&&hostMenu.querySelector('[role="menuitem"],[role="menuitemradio"]'))stray.remove();
-    }
     const menus=document.querySelectorAll('[data-base-ui-portal] [role="menu"]');
+    if(!menus.length&&!nativeUsageInjected)return null;
+    // Defensive cleanup: never allow quota extensions inside any menu with menuitems.
+    if(nativeUsageInjected){
+      for(const stray of document.querySelectorAll('[data-ag-pulse-quota-ext]')){
+        const hostMenu=stray.closest('[role="menu"]');
+        if(hostMenu&&hostMenu.querySelector('[role="menuitem"],[role="menuitemradio"]'))stray.remove();
+      }
+    }
     for(const popup of menus){
       if(!popup.isConnected)continue;
       const r=popup.getBoundingClientRect();
@@ -1479,6 +1489,7 @@ module.exports = function installAgPulseInlineWidget() {
     const found=findNativeUsagePopup();
     if(!found)return;
     ensureNativeUsageStyle();
+    nativeUsageInjected=true;
     const {popup,inner}=found;
     if(popup.getAttribute('data-ag-pulse-usage-popup')!=='1')popup.setAttribute('data-ag-pulse-usage-popup','1');
     const estGroups=data.quotaEstimate?.groups||[];
@@ -1665,10 +1676,9 @@ module.exports = function installAgPulseInlineWidget() {
     renderLiveTpsReadouts();
     renderTpsChart();
     updateLiveTiming();
-    const savedNote=speed?.restoredFromHistory?' '+t('savedStats',{time:speed.savedAt?language.resetDate(speed.savedAt):'—'}):'';
-    const saveWarning=data.persistenceError?' '+t('saveFailed'):'';
-    const basisNote=speed&&speed.counts?.thinkingOutput>0?t('allBasis'):language.rateNote(speed);
-    text('rate-note',[language.errorMessage(data.error||data.sessionError),basisNote].filter(Boolean).join(' ')+savedNote+saveWarning);
+    const savedNote=speed?.restoredFromHistory?t('savedStats',{time:speed.savedAt?language.resetDate(speed.savedAt):'—'}):'';
+    const saveWarning=data.persistenceError?t('saveFailed'):'';
+    text('rate-note',[language.errorMessage(data.error||data.sessionError),language.rateNote(speed),savedNote,saveWarning].filter(Boolean).join(' '));
     const cache=speed?.cache;
     text('cache-rate',pct(cache?.hitRate));text('cache-detail-rate',pct(cache?.hitRate));
     text('cache-total',cache?.measuredRequests?compact(cache.totalTokens):'—');
@@ -1827,7 +1837,7 @@ module.exports = function installAgPulseInlineWidget() {
       return true;
     });
     if(relevant){
-      scheduleLayout();
+      scheduleLayout(true);
       scheduleNativeUsageSync();
     }
   });observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class','hidden','inert','data-cascade-id','data-testid','data-tooltip-id','aria-label','role','contenteditable','data-side']});
@@ -1842,7 +1852,7 @@ module.exports = function installAgPulseInlineWidget() {
   window.__agPulseDispose=()=>{
     disposed=true;requestEpoch++;pending=false;refreshRequest=null;clearTimeout(switchTimer);switchTimer=null;convoCache.clear();stopDensityMotion();densityFrame=null;densityProbe=null;
     cardAnim?.cancel();cardAnim=null;cardBodyAnim?.cancel();cardBodyAnim=null;miniAnim?.cancel();miniAnim=null;clearExitStage();
-    clearInterval(timerId);clearInterval(sampleTimerId);clearInterval(liveTimerId);clearTimeout(hoverTimer);clearTimeout(openTimer);if(layoutFrame!==null)cancelAnimationFrame(layoutFrame);observer.disconnect();resizeObserver?.disconnect();themeController?.dispose();preferences.dispose();hide({immediate:true});usageDashboard?.dispose();disposeNativeUsagePanel();node?.remove();
+    clearInterval(timerId);clearInterval(sampleTimerId);clearInterval(liveTimerId);clearTimeout(hoverTimer);clearTimeout(openTimer);clearTimeout(layoutThrottleTimer);layoutThrottleTimer=null;if(layoutFrame!==null)cancelAnimationFrame(layoutFrame);observer.disconnect();resizeObserver?.disconnect();themeController?.dispose();preferences.dispose();hide({immediate:true});usageDashboard?.dispose();disposeNativeUsagePanel();node?.remove();
     document.removeEventListener('keydown',onKey);document.removeEventListener('pointerdown',onPointer);
     document.removeEventListener('scroll',onViewport,true);window.removeEventListener('resize',onViewport);
     densityMedia.removeEventListener('change',stopDensityMotion);

@@ -142,16 +142,33 @@ export class TrajectoryReader {
     // so a large corpus is not downloaded on each generation-state refresh.
     stepOffset=lastInput<0?0:lastInput+1;
     const gs=old.trajectory.generatorMetadata;
-    if(gs.length&&gs.every(g=>Array.isArray(g.stepIndices)&&g.stepIndices.length&&g.stepIndices.every(i=>Number.isInteger(i)&&i>=0))){
-     metadataOffset=Math.max(0,gs.length-1);
-     const associated=(gs.at(-1)?.stepIndices||[]).filter(i=>Number.isInteger(i)&&i>=0&&i<old.trajectory.steps.length&&!/USER_INPUT/.test(String(old.trajectory.steps[i]?.type||'')));
-     stepOffset=associated.length?Math.min(...associated):old.trajectory.steps.length;
+    const hasValidStepIndices=g=>Array.isArray(g?.stepIndices)&&g.stepIndices.length>0&&g.stepIndices.every(i=>Number.isInteger(i)&&i>=0);
+    if(gs.length){
+     let lastAssociatedIdx=-1;
+     for(let i=gs.length-1;i>=0;i--){if(hasValidStepIndices(gs[i])){lastAssociatedIdx=i;break;}}
+     if(lastAssociatedIdx>=0){
+      metadataOffset=Math.max(0,gs.length-1);
+      const associated=gs[lastAssociatedIdx].stepIndices.filter(i=>i<old.trajectory.steps.length&&!/USER_INPUT/.test(String(old.trajectory.steps[i]?.type||'')));
+      stepOffset=associated.length?Math.min(...associated):old.trajectory.steps.length;
+      // Only rewind for unassociated metadata in the recent mutable tail; immutable
+      // historical entries without stepIndices (e.g. compaction calls) must never
+      // force a full-history metadata re-download on every poll.
+      const tailStart=Math.max(0,gs.length-4);
+      for(let i=tailStart;i<gs.length;i++){
+       if(!hasValidStepIndices(gs[i])){metadataOffset=Math.min(metadataOffset,i);break;}
+      }
+     }else{
+      metadataOffset=0;
+     }
     }
     // Background tools, active planners and in-flight compactions can finish after
-    // newer model requests or after summary.status becomes idle. Refresh from the earliest one.
-    const pendingStep=old.trajectory.steps.findIndex(s=>pendingCheckpoint(s)||pendingPlanner(s)||pendingTool(s));
-    if(pendingStep>=0)stepOffset=Math.min(stepOffset,pendingStep);
-    if(gs.some(g=>!Array.isArray(g.stepIndices)||!g.stepIndices.length))metadataOffset=0;
+    // newer model requests or after summary.status becomes idle. Refresh from the
+    // earliest one in the recent window so ancient orphaned steps never rewind to 0.
+    const pendingWindowStart=Math.max(0,old.trajectory.steps.length-256);
+    for(let i=pendingWindowStart;i<old.trajectory.steps.length;i++){
+     const s=old.trajectory.steps[i];
+     if(pendingCheckpoint(s)||pendingPlanner(s)||pendingTool(s)){stepOffset=Math.min(stepOffset,i);break;}
+    }
    }
    const steps=incremental?old.trajectory.steps.slice(0,stepOffset):[];
    const generators=incremental?old.trajectory.generatorMetadata.slice(0,metadataOffset):[];
