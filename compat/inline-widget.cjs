@@ -342,14 +342,16 @@ module.exports = function installAgPulseInlineWidget() {
     node.classList.toggle('native-no-room',room<76);
   }
   function scheduleLayout(throttled=false){
+    const isThrottled=throttled===true;
     if(layoutFrame!==null)return;
-    if(throttled&&node?.isConnected&&composer?.row?.isConnected){
+    if(isThrottled&&node?.isConnected&&composer?.row?.isConnected){
       const wait=120-(Date.now()-lastLayoutAt);
       if(wait>0){
         if(layoutThrottleTimer===null)layoutThrottleTimer=setTimeout(()=>{layoutThrottleTimer=null;scheduleLayout(false);},wait);
         return;
       }
     }
+    if(layoutThrottleTimer!==null){clearTimeout(layoutThrottleTimer);layoutThrottleTimer=null;}
     layoutFrame=requestAnimationFrame(()=>{layoutFrame=null;lastLayoutAt=Date.now();mount();fit();position();});
   }
   function observeComposer(){
