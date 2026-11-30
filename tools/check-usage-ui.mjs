@@ -10,15 +10,16 @@ const sources=await Promise.all(files.map(f=>readFile(join(repo,f),'utf8')));
 const extract=s=>s.slice(s.indexOf('module.exports = ')+17).trim().replace(/;$/,'');
 const surface=ide?await readFile(join(repo,'ide/surface.cjs'),'utf8'):null;
 const models=['Gemini 3.8 Flash','Gemini 3.8 Pro','Claude Sonnet','Claude Opus','GPT 5.4'];
+const rawModels=[...models,'Gemini 3.8 Flash High','Gemini 3.8 Flash Low'];
 const projKeys=['a1b2c3d4e5f60001','a1b2c3d4e5f60002','__unassigned__'];
-const days=Array.from({length:120},(_,i)=>{const d=new Date('2026-06-14T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);const date=d.toISOString().slice(0,10);const ms=Object.fromEntries(models.map((m,j)=>{const n=(i*17+j*3)%11*1200;return [m,{uncached:n,cacheRead:n*2,cacheWrite:0,output:n,total:n*4,requests:n?1:0,costUsd:Number((n*0.00001).toFixed(4))}];}));const pKey=projKeys[i%2];const pSum=Object.values(ms).reduce((a,r)=>({uncached:a.uncached+r.uncached,cacheRead:a.cacheRead+r.cacheRead,cacheWrite:0,output:a.output+r.output,total:a.total+r.total,requests:a.requests+r.requests,costUsd:Number((a.costUsd+r.costUsd).toFixed(4))}),{uncached:0,cacheRead:0,cacheWrite:0,output:0,total:0,requests:0,costUsd:0});return {date,models:ms,projects:{[pKey]:{...pSum,models:ms}}};});
+const days=Array.from({length:120},(_,i)=>{const d=new Date('2026-06-14T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);const date=d.toISOString().slice(0,10);const ms=Object.fromEntries(rawModels.map((m,j)=>{const n=(i*17+j*3)%11*1200;return [m,{uncached:n,cacheRead:n*2,cacheWrite:0,output:n,total:n*4,requests:n?1:0,costUsd:Number((n*0.00001).toFixed(4))}];}));const pKey=projKeys[i%2];const pSum=Object.values(ms).reduce((a,r)=>({uncached:a.uncached+r.uncached,cacheRead:a.cacheRead+r.cacheRead,cacheWrite:0,output:a.output+r.output,total:a.total+r.total,requests:a.requests+r.requests,costUsd:Number((a.costUsd+r.costUsd).toFixed(4))}),{uncached:0,cacheRead:0,cacheWrite:0,output:0,total:0,requests:0,costUsd:0});return {date,models:ms,projects:{[pKey]:{...pSum,models:ms}}};});
 days.unshift({date:'2024-11-01',models:{[models[0]]:{uncached:100,cacheRead:0,cacheWrite:0,output:20,total:120,requests:1,costUsd:0.001}},projects:{[projKeys[2]]:{uncached:100,cacheRead:0,cacheWrite:0,output:20,total:120,requests:1,costUsd:0.001,models:{[models[0]]:{uncached:100,cacheRead:0,cacheWrite:0,output:20,total:120,requests:1,costUsd:0.001}}}}});
 const projects=[
  {key:projKeys[0],name:'antigravity-dashboard',conversations:14,requests:260,total:3400000,uncached:850000,cacheRead:1700000,cacheWrite:0,output:850000,costUsd:42.5,todayTokens:25000,todayCostUsd:0.4,weekTokens:220000,weekCostUsd:3.1,monthTokens:400000,monthCostUsd:5.8,firstDate:'2026-06-14',lastDate:'2026-10-11',models:{[models[0]]:{total:2000000,requests:150,uncached:500000,cacheRead:1000000,cacheWrite:0,output:500000,costUsd:24.0},[models[2]]:{total:1400000,requests:110,uncached:350000,cacheRead:700000,cacheWrite:0,output:350000,costUsd:18.5}}},
  {key:projKeys[1],name:'compiler-lab',conversations:7,requests:239,total:2599880,uncached:649970,cacheRead:1299940,cacheWrite:0,output:649970,costUsd:31.2,todayTokens:20000,todayCostUsd:0.3,weekTokens:180000,weekCostUsd:2.2,monthTokens:300000,monthCostUsd:4.1,firstDate:'2026-06-15',lastDate:'2026-10-10',models:{[models[1]]:{total:1600000,requests:140,uncached:400000,cacheRead:800000,cacheWrite:0,output:400000,costUsd:20.0},[models[4]]:{total:999880,requests:99,uncached:249970,cacheRead:499940,cacheWrite:0,output:249970,costUsd:11.2}}},
  {key:projKeys[2],name:null,unassigned:true,conversations:1,requests:1,total:120,uncached:100,cacheRead:0,cacheWrite:0,output:20,costUsd:0.001,todayTokens:0,todayCostUsd:0,weekTokens:0,weekCostUsd:0,monthTokens:0,monthCostUsd:0,firstDate:'2024-11-01',lastDate:'2024-11-01',models:{[models[0]]:{total:120,requests:1,uncached:100,cacheRead:0,cacheWrite:0,output:20,costUsd:0.001}}},
 ];
-const fixture={accountKey:'fixture',today:'2026-10-11',timeZone:'Asia/Shanghai',models,days,projects,todayTokens:45000,weekTokens:400000,monthTokens:700000,totalTokens:6000000,todayCostUsd:0.7,weekCostUsd:5.3,monthCostUsd:9.9,totalCostUsd:73.701,requests:500,firstDate:days[0].date,syncing:false,unknownRequests:0,partialRequests:0,unreadableFiles:0};
+const fixture={accountKey:'fixture',today:'2026-10-11',timeZone:'Asia/Shanghai',models:rawModels,days,projects,todayTokens:45000,weekTokens:400000,monthTokens:700000,totalTokens:6000000,todayCostUsd:0.7,weekCostUsd:5.3,monthCostUsd:9.9,totalCostUsd:73.701,requests:500,firstDate:days[0].date,syncing:false,unknownRequests:0,partialRequests:0,unreadableFiles:0};
 const html=`<!doctype html><html><head><meta charset="utf-8">${ide?`<meta http-equiv="Content-Security-Policy" content="script-src 'unsafe-inline'; style-src 'unsafe-inline'; require-trusted-types-for 'script'; trusted-types 'none'">`:''}<style>body{margin:0;background:#17181a;color:#ddd;font:13px 'Segoe UI';padding:50px}.rounded-composer{max-width:900px;margin:300px auto 0;background:#27282a;padding:12px;border-radius:18px}.editor{height:45px}.actions{display:flex;align-items:center;gap:5px}.left{display:flex;flex:1;min-width:0}.right{display:flex;gap:5px}button{background:transparent;border:0;color:inherit;height:28px}</style></head><body>${ide?'<div class="antigravity-agent-side-panel"><div id="conversation" role="region"><div data-testid="conversation-view" data-cascade-id="11111111-1111-1111-1111-111111111111"></div>':''}<div class="rounded-composer" ${ide?'id="antigravity.agentSidePanelInputBox"':''}><div class="editor" contenteditable="true" role="combobox" aria-label="Message input"></div><div class="actions"><div class="left"><button aria-label="Add context">＋</button><button data-testid="model-selector-trigger">Gemini 3.8 Flash</button></div><div class="right"><button aria-label="Record voice memo">♩</button><button aria-label="Send message">➜</button></div></div></div>${ide?'</div></div>':''}<script>
 history.replaceState({},'', '/c/11111111-1111-1111-1111-111111111111');window.testData=${JSON.stringify(fixture)};window.testPrefs={language:'zh-CN',languageGuideDismissed:true,revision:1};
 window.agPulseHost={getMetrics:async()=>({connection:'live',usage:testData,preferences:testPrefs,groups:[],speed:null}),getPreferences:async()=>testPrefs,setPreferences:async x=>{if(window.failGuideSave&&x.usageGuideDismissed)throw Error('Fixture save failure');return testPrefs={...testPrefs,...x,revision:testPrefs.revision+1};}};
@@ -186,13 +187,51 @@ try{
  await page.screenshot({path:join(repo,'.data/usage/fixture-details.png')});
  await page.locator('#legend button').first().click();await page.mouse.move(80,80);await page.waitForTimeout(180);await page.screenshot({path:join(repo,'.data/usage/fixture-details-all-models.png')});
  await page.locator('[data-period=day]').click();await page.screenshot({path:join(repo,'.data/usage/fixture-details-day.png')});
+ // Effort-tier rows and bulk toggle animate smoothly and reverse mid-flight from exact live height with zero zombie animations.
+ const tierFold=await page.evaluate(async()=>{
+  const v=document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('usage-dashboard').firstElementChild.shadowRoot;
+  const tbody=v.getElementById('table-body'),btn=v.getElementById('toggle-expand-all'),parent=tbody.querySelector('tr.model-parent');
+  const read=()=>{const rs=[...tbody.querySelectorAll('tr.model-tier-row')];return {count:rs.length,sumH:rs.reduce((s,r)=>s+r.getBoundingClientRect().height,0),anims:rs.reduce((s,r)=>s+[...r.querySelectorAll('.fold-cell,.fold-content')].reduce((n,el)=>n+el.getAnimations().length,0),0)};};
+  parent.click();const start=read();
+  await new Promise(r=>setTimeout(r,80));const midOpen=read();
+  parent.click();const afterRev1=read();
+  await new Promise(r=>setTimeout(r,60));const midClose=read();
+  btn.click();const afterBulkRev=read();
+  await new Promise(r=>setTimeout(r,340));const settledOpen=read();
+  btn.click();await new Promise(r=>setTimeout(r,340));const settledClosed=read();
+  return {start,midOpen,afterRev1,midClose,afterBulkRev,settledOpen,settledClosed};
+ });
+ assert.equal(tierFold.start.count,3,'Expanding effort-tier model immediately inserts tier rows');
+ assert.ok(tierFold.start.anims>0,'Expanding effort tiers starts fold animations');
+ assert.ok(tierFold.midOpen.sumH>8&&tierFold.midOpen.sumH<tierFold.settledOpen.sumH-5,'Effort tiers animate smoothly toward natural height');
+ assert.ok(Math.abs(tierFold.afterRev1.sumH-tierFold.midOpen.sumH)<4,'Interrupting effort-tier expand preserves live height without snapping');
+ assert.ok(tierFold.midClose.sumH<tierFold.afterRev1.sumH-3,'Reversed effort-tier collapse shrinks smoothly');
+ assert.ok(Math.abs(tierFold.afterBulkRev.sumH-tierFold.midClose.sumH)<4,'Interrupting effort-tier collapse via bulk toggle preserves live height');
+ assert.equal(tierFold.settledOpen.anims,0,'Expanded effort-tier rows leave zero zombie animations');
+ assert.equal(tierFold.settledClosed.count,0,'Collapsing effort tiers via bulk toggle removes child rows on finish');
  await page.locator('#projects-tab').click();
  assert.deepEqual(await frame(),initialFrame,'Projects tab preserves the modal frame');
  assert.equal(await page.locator('#proj-table-body tr.model-parent').count(),3,'Projects tab renders per-project rows');
  assert.equal(await page.locator('#proj-table').evaluate(n=>n.classList.contains('is-animating')),true,'Projects tab animates rows and share bars');
  await page.locator('#proj-table-body tr.model-parent').first().click();
  assert.equal(await page.locator('#proj-table-body tr.proj-model-row').count(),2,'Clicking a project expands its per-model breakdown');
- await page.waitForTimeout(340);await page.screenshot({path:join(repo,'.data/usage/fixture-projects.png')});
+ const projFold=await page.evaluate(async()=>{
+  const v=document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('usage-dashboard').firstElementChild.shadowRoot;
+  const tbody=v.getElementById('proj-table-body'),parent=tbody.querySelector('tr.model-parent');
+  const read=()=>{const rs=[...tbody.querySelectorAll('tr.proj-model-row')];return {count:rs.length,sumH:rs.reduce((s,r)=>s+r.getBoundingClientRect().height,0),anims:rs.reduce((s,r)=>s+[...r.querySelectorAll('.fold-cell,.fold-content')].reduce((n,el)=>n+el.getAnimations().length,0),0)};};
+  await new Promise(r=>setTimeout(r,80));const midOpen=read();
+  parent.click();const afterRev1=read();
+  await new Promise(r=>setTimeout(r,60));const midClose=read();
+  parent.click();const afterRev2=read();
+  await new Promise(r=>setTimeout(r,360));const settledOpen=read();
+  return {midOpen,afterRev1,midClose,afterRev2,settledOpen};
+ });
+ assert.ok(projFold.midOpen.sumH>8&&projFold.midOpen.sumH<projFold.settledOpen.sumH-4,'Project model rows expand smoothly');
+ assert.ok(Math.abs(projFold.afterRev1.sumH-projFold.midOpen.sumH)<4,'Interrupting project expand preserves live height without snapping');
+ assert.ok(projFold.midClose.sumH<projFold.afterRev1.sumH-3,'Reversed project collapse shrinks smoothly');
+ assert.ok(Math.abs(projFold.afterRev2.sumH-projFold.midClose.sumH)<4,'Interrupting project collapse preserves live height without snapping');
+ assert.equal(projFold.settledOpen.anims,0,'Expanded project model rows leave zero zombie animations');
+ await page.screenshot({path:join(repo,'.data/usage/fixture-projects.png')});
  await page.locator('[data-proj-period=today]').click();
  assert.ok((await page.locator('#proj-table-body tr.model-parent').count())>=1,'Projects range filter scopes by day');
  await page.locator('[data-proj-period=all]').click();

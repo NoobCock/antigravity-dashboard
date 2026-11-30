@@ -35,8 +35,9 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     .bar-column:hover{background:transparent}.bar-column:active{transform:none}.stack{width:var(--bar-width,62%);max-width:var(--bar-max-width,30px);margin-inline:auto;gap:0;border-radius:var(--bar-radius,4px) var(--bar-radius,4px) 0 0;overflow:hidden}.bar-segment{display:block;flex:none;min-height:0;border-radius:0;pointer-events:auto;background:var(--model-color);transition:opacity 140ms ease}.plot[data-highlight] .bar-segment:not([data-highlight=true]){opacity:.24}.empty-bar{height:1px;opacity:.35}.grid-line{border-top-style:solid;opacity:.45}.grid-line:first-child{opacity:.85}.legend{gap:4px 18px;margin-bottom:22px}.legend button{background:transparent;padding:3px 0;border:0;border-radius:3px;color:var(--pulse-muted);gap:7px}.legend button:hover,.legend button[aria-pressed=true]{color:var(--pulse-foreground)}.legend button[aria-pressed=false]{opacity:.4;text-decoration:line-through}.legend .dot{width:7px;height:7px;border-radius:50%}.chart{gap:16px;min-width:var(--chart-min-width,650px)}.plot{gap:var(--plot-gap,5px)}.axis,.x-label{font-size:10px}.chart-summary{font-size:11px;color:var(--pulse-muted);margin-top:5px}.chart-summary strong{color:var(--pulse-foreground);font-weight:500}.chart-wrap{padding-top:6px}.table .dot{border-radius:50%}
     .tip-model{padding:3px 0}.tip-model.dimmed{opacity:.5}.tip-model.active{font-weight:600}.tip-cost{font-size:10px;color:var(--pulse-foreground);opacity:.78;margin-left:7px}.model-share{font-size:10px;color:var(--pulse-muted);margin-left:7px}.usage-waiting{display:grid;place-items:center;min-height:260px;color:var(--pulse-muted);font-size:12px}.usage-waiting[hidden]{display:none}
     .merge-toggle{height:28px;padding:0 10px;border:1px solid var(--pulse-border);border-radius:7px;background:transparent;color:var(--pulse-muted);font-size:11px;white-space:nowrap}.merge-toggle:hover{background:var(--pulse-hover);color:var(--pulse-foreground)}.merge-toggle[aria-pressed=true]{background:var(--pulse-hover);color:var(--pulse-foreground);border-color:color-mix(in srgb,var(--pulse-accent) 45%,var(--pulse-border))}.merge-toggle[hidden]{display:none}.variant-tag{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:4px;font-size:9px;background:var(--pulse-hover);color:var(--pulse-muted);vertical-align:middle}
-    .model-parent{cursor:pointer}.model-parent:hover td{background:var(--pulse-hover)}.fold-caret{display:inline-block;width:12px;margin-right:4px;color:var(--pulse-muted);font-size:9px;text-align:center;transition:transform 140ms ease}.model-parent[data-expanded=true] .fold-caret{transform:rotate(90deg);color:var(--pulse-foreground)}.fold-spacer{display:inline-block;width:12px;margin-right:4px}
-    .model-tier-row td{background:color-mix(in srgb,var(--pulse-hover) 42%,transparent);color:var(--pulse-muted);font-size:10.5px;padding-top:8px;padding-bottom:8px}.model-tier-row td:first-child{padding-left:26px}.tier-pill{display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;background:var(--pulse-hover);color:var(--pulse-foreground)}
+    .model-parent{cursor:pointer}.model-parent:hover td{background:var(--pulse-hover)}.fold-caret{display:inline-block;width:12px;margin-right:4px;color:var(--pulse-muted);font-size:9px;text-align:center;transition:transform 220ms cubic-bezier(.32,.72,0,1),color 160ms ease}.model-parent[data-expanded=true] .fold-caret{transform:rotate(90deg);color:var(--pulse-foreground)}.fold-spacer{display:inline-block;width:12px;margin-right:4px}
+    .model-tier-row td{background:color-mix(in srgb,var(--pulse-hover) 42%,transparent);color:var(--pulse-muted);font-size:10.5px;padding-top:0;padding-bottom:0;border-bottom:0;box-shadow:inset 0 -1px 0 var(--pulse-separator)}.model-tier-row:last-child td{box-shadow:none}.model-tier-row td:first-child{padding-left:26px}.tier-pill{display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;background:var(--pulse-hover);color:var(--pulse-foreground)}
+    .fold-cell{overflow:hidden;will-change:height,opacity}.fold-content{padding:8px 0;will-change:transform}
     .custom-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:0 0 16px;padding:10px 12px;border:1px solid var(--pulse-border);border-radius:10px;background:var(--pulse-control)}.custom-bar[hidden]{display:none}
     .custom-dates{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.custom-date{height:28px;padding:0 8px;border:1px solid var(--pulse-border);border-radius:6px;background:var(--pulse-background);color:var(--pulse-foreground);color-scheme:var(--pulse-scheme);font:inherit;font-size:11px}.custom-date:focus-visible{outline:2px solid var(--pulse-accent);outline-offset:2px}.date-sep{color:var(--pulse-muted);font-size:11px}
     .custom-presets{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.custom-presets button{border:1px solid transparent;padding:4px 9px;border-radius:6px;font-size:11px;color:var(--pulse-muted);background:transparent}.custom-presets button:hover{color:var(--pulse-foreground);background:var(--pulse-hover)}.custom-presets button[aria-pressed=true]{background:var(--pulse-hover);color:var(--pulse-foreground);border-color:var(--pulse-border)}
@@ -89,9 +90,9 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     #heat-sub{min-height:16.5px;line-height:16.5px}
     #proj-table-wrap{position:relative}
     .proj-motion-stage .motion-proj-row{position:absolute;left:0;right:0;pointer-events:none;background:var(--pulse-background);will-change:transform,opacity}
-    .proj-name-wrap{display:flex;flex-direction:column;gap:5px;min-width:170px;max-width:300px}.proj-name-line{display:flex;align-items:center;gap:6px;min-width:0}.proj-table td:first-child .proj-name-line span,.proj-table td:first-child .proj-model-name span{margin-right:0}.proj-table td:first-child .variant-tag{margin-left:2px}.proj-name-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}.proj-name-text.unassigned{color:var(--pulse-muted);font-weight:400}.proj-bar-hit{display:flex;align-items:center;padding:5px 0;margin:-5px 0 -5px 18px;max-width:210px;width:100%}.proj-table[data-expandable=false] .proj-bar-hit{margin-left:0}.proj-bar-track{height:5px;width:100%;border-radius:99px;background:var(--pulse-track);overflow:hidden;transition:transform 150ms cubic-bezier(.22,1,.36,1),filter 150ms ease}.proj-bar-hit:hover .proj-bar-track{transform:scaleY(1.35);filter:brightness(1.12)}.proj-bar-fill{display:flex;align-items:stretch;height:100%;min-width:3px;border-radius:99px;overflow:hidden;transform-origin:left center}.proj-table.is-animating .proj-bar-fill{animation:usage-proj-bar 300ms cubic-bezier(.22,1,.36,1) var(--d,0ms) both}.proj-table.is-animating tr{animation:usage-fade-in 220ms ease var(--d,0ms) both}.proj-model-row td{background:color-mix(in srgb,var(--pulse-hover) 42%,transparent);color:var(--pulse-muted);font-size:10.5px;padding-top:8px;padding-bottom:8px}.proj-model-row td:first-child{padding-left:28px}.proj-model-name{display:inline-flex;align-items:center;gap:7px}
+    .proj-name-wrap{display:flex;flex-direction:column;gap:5px;min-width:170px;max-width:300px}.proj-name-line{display:flex;align-items:center;gap:6px;min-width:0}.proj-table td:first-child .proj-name-line span,.proj-table td:first-child .proj-model-name span{margin-right:0}.proj-table td:first-child .variant-tag{margin-left:2px}.proj-name-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}.proj-name-text.unassigned{color:var(--pulse-muted);font-weight:400}.proj-bar-hit{display:flex;align-items:center;padding:5px 0;margin:-5px 0 -5px 18px;max-width:210px;width:100%}.proj-table[data-expandable=false] .proj-bar-hit{margin-left:0}.proj-bar-track{height:5px;width:100%;border-radius:99px;background:var(--pulse-track);overflow:hidden;transition:transform 150ms cubic-bezier(.22,1,.36,1),filter 150ms ease}.proj-bar-hit:hover .proj-bar-track{transform:scaleY(1.35);filter:brightness(1.12)}.proj-bar-fill{display:flex;align-items:stretch;height:100%;min-width:3px;border-radius:99px;overflow:hidden;transform-origin:left center}.proj-table.is-animating .proj-bar-fill{animation:usage-proj-bar 300ms cubic-bezier(.22,1,.36,1) var(--d,0ms) both}.proj-table.is-animating tr{animation:usage-fade-in 220ms ease var(--d,0ms) both}.proj-model-row td{background:color-mix(in srgb,var(--pulse-hover) 42%,transparent);color:var(--pulse-muted);font-size:10.5px;padding-top:0;padding-bottom:0;border-bottom:0;box-shadow:inset 0 -1px 0 var(--pulse-separator)}.proj-model-row:last-child td{box-shadow:none}.proj-model-row td:first-child{padding-left:28px}.proj-model-name{display:inline-flex;align-items:center;gap:7px}
     @media(max-width:650px){.est-windows{grid-template-columns:1fr}.est-editor-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.proj-name-wrap{min-width:130px;max-width:200px}.selected-head{align-items:flex-start}.sel-proj-row{grid-template-columns:minmax(90px,1fr) minmax(56px,.7fr) auto;gap:8px}.sel-proj-req{display:none}}
-    @media(prefers-reduced-motion:reduce){.tabs-ink.moving,.heat button,.sel-proj-bar-track,.proj-bar-track{transition:none}.heat button:not(:disabled):hover,.sel-proj-bar-hit:hover .sel-proj-bar-track,.proj-bar-hit:hover .proj-bar-track{transform:none}.plot.is-animating .stack::after{display:none;animation:none}.plot.is-animating .x-label,.axis.is-animating span,.months.is-animating span,.weekdays.is-animating span,.heat.is-animating button,.proj-table.is-animating .proj-bar-fill,.proj-table.is-animating tr{animation:none}}
+    @media(prefers-reduced-motion:reduce){.tabs-ink.moving,.heat button,.sel-proj-bar-track,.proj-bar-track,.fold-caret{transition:none}.heat button:not(:disabled):hover,.sel-proj-bar-hit:hover .sel-proj-bar-track,.proj-bar-hit:hover .proj-bar-track{transform:none}.plot.is-animating .stack::after{display:none;animation:none}.plot.is-animating .x-label,.axis.is-animating span,.months.is-animating span,.weekdays.is-animating span,.heat.is-animating button,.proj-table.is-animating .proj-bar-fill,.proj-table.is-animating tr{animation:none}}
   `;
   const page=document.createElement('div');page.className='page';
   setMarkup(page,`<header class="top"><div><div class="eyebrow">ANTIGRAVITY DASHBOARD</div><h1 id="title"></h1><div class="sub" hidden><span id="subtitle"></span></div></div><div class="actions"><button id="locale" type="button" aria-label="Language"><span id="locale-label" class="locale-label">中</span></button><button id="refresh" type="button" aria-label="Refresh"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 7a5 5 0 1 0-1.3 4.4M13 3v4H9"/></svg></button><button id="close" type="button" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div></header><nav class="tabs" role="tablist"><button id="overview-tab" role="tab" aria-controls="overview"></button><button id="details-tab" role="tab" aria-controls="details"></button><button id="projects-tab" role="tab" aria-controls="projects"></button><button id="estimate-tab" role="tab" aria-controls="estimate"></button><i class="tabs-ink" id="tabs-ink" aria-hidden="true"></i></nav><div class="totals" id="totals"></div><section id="usage-waiting" class="usage-waiting" role="status" hidden></section><section id="overview" role="tabpanel"><div class="section-head"><div><h2 id="activity-title"></h2><div class="muted" id="heat-sub"></div></div><div class="chart-controls"><div class="seg" id="heat-controls"><button data-heat="day"></button><button data-heat="week"></button></div><div class="year-picker"><button id="year" type="button" class="year-trigger" aria-label="Year" aria-haspopup="listbox" aria-controls="year-menu" aria-expanded="false"><span id="year-label"></span><svg class="year-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><div id="year-menu" class="year-menu" role="listbox" aria-label="Year" popover="manual"></div></div></div></div><div class="heat-wrap" id="heat-wrap"><div class="calendar"><div class="months" id="months"></div><div class="heat-row"><div class="weekdays" id="weekdays"></div><div class="heat" id="heat"></div></div></div></div><div class="heat-footer"><span id="heat-summary"></span><div class="scale"><span id="less"></span><i class="swatch"></i><i class="swatch" data-level="1"></i><i class="swatch" data-level="2"></i><i class="swatch" data-level="3"></i><i class="swatch" data-level="4"></i><span id="more"></span></div></div><div class="selected" id="selection-card"><div class="selected-head"><div><div class="title" id="selection-title"></div><span class="muted" id="selection-value"></span></div><button id="selection-details"></button></div><div class="selected-projects-wrap" id="selection-projects-wrap" hidden><div class="selected-projects" id="selection-projects"></div></div></div></section><section id="details" role="tabpanel" hidden><div class="section-head"><h2 id="detail-title"></h2><div class="chart-controls"><div class="range"><button id="previous" aria-label="Previous">‹</button><strong id="range-label"></strong><button id="next" aria-label="Next">›</button></div><div class="seg" id="period-controls"><button data-period="day"></button><button data-period="week"></button><button data-period="month"></button><button data-period="custom"></button></div></div></div><div class="custom-bar" id="custom-bar" hidden><div class="custom-dates" id="custom-dates"></div><div class="custom-presets" id="custom-presets"><button type="button" data-preset="7"></button><button type="button" data-preset="14"></button><button type="button" data-preset="30"></button><button type="button" data-preset="90"></button><button type="button" data-preset="all"></button></div></div><div class="legend" id="legend"></div><div class="chart-wrap"><div class="chart"><div class="axis" id="axis"></div><div class="plot" id="plot"></div></div></div><div class="table-wrap" id="details-table-wrap"><table class="table" id="details-table"><thead><tr id="table-head"></tr></thead><tbody id="table-body"></tbody></table></div></section><section id="projects" role="tabpanel" hidden><div class="section-head"><div><h2 id="proj-title"></h2><div class="muted" id="proj-sub"></div></div><div class="seg" id="proj-period-controls"><button type="button" data-proj-period="today"></button><button type="button" data-proj-period="week"></button><button type="button" data-proj-period="month"></button><button type="button" data-proj-period="all"></button></div></div><div class="est-empty" id="proj-empty" hidden></div><div class="table-wrap" id="proj-table-wrap"><table class="table proj-table" id="proj-table"><thead><tr id="proj-table-head"></tr></thead><tbody id="proj-table-body"></tbody><tfoot id="proj-table-foot"></tfoot></table></div></section><section id="estimate" role="tabpanel" hidden><div class="section-head"><div><h2 id="est-title"></h2><div class="muted" id="est-sub"></div></div><div class="seg" id="est-groups"></div></div><div class="est-empty" id="est-empty" hidden></div><div id="est-content"><div class="est-basis" id="est-basis"><div class="est-basis-group"><span class="muted" id="est-basis-label"></span><div class="est-basis-group" id="est-basis-controls"></div></div><div class="est-basis-group"><span class="muted" id="est-cal-label"></span><div class="est-basis-group" id="est-cal-controls"></div></div></div><div class="est-windows" id="est-windows"></div><div class="est-sim" id="est-sim"><span class="muted" id="est-sim-label"></span><div class="est-sim-controls" id="est-sim-controls"></div></div><div class="est-pricing-bar" id="est-pricing-bar"><span id="est-pricing-status"></span><div class="est-pricing-actions" id="est-pricing-actions"></div></div><div class="est-price-editor" id="est-price-editor" hidden></div><div class="table-wrap"><table class="table"><thead><tr id="est-table-head"></tr></thead><tbody id="est-table-body"></tbody></table></div><p class="est-note" id="est-note"></p></div></section><div class="alert" id="alert" hidden></div><footer class="footer"><span id="coverage"></span><span id="timezone"></span></footer><div class="tip" id="tip" role="status" hidden><div class="tip-inner" id="tip-inner"></div></div>`);view.append(page);
@@ -191,10 +192,29 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
   const tableFoot=document.createElement('tfoot');tableFoot.id='table-foot';$('details-table').append(tableFoot);
   const expandAllBtn=document.createElement('button');expandAllBtn.type='button';expandAllBtn.id='toggle-expand-all';expandAllBtn.className='merge-toggle';expandAllBtn.hidden=true;
   let lastExpandableModels=[];
+  const lastExpandableModelMeta=new Map();
+  function syncExpandAllBtn(){
+    const allExpanded=lastExpandableModels.length>0&&lastExpandableModels.every(m=>expandedModels.has(m));
+    expandAllBtn.hidden=!lastExpandableModels.length;
+    expandAllBtn.setAttribute('aria-pressed',String(allExpanded));
+    expandAllBtn.textContent=allExpanded?w('折叠强度','Collapse tiers'):w('展开强度','Expand tiers');
+  }
   expandAllBtn.addEventListener('click',()=>{
     const allOpen=lastExpandableModels.length>0&&lastExpandableModels.every(m=>expandedModels.has(m));
-    if(allOpen)expandedModels.clear();else for(const m of lastExpandableModels)expandedModels.add(m);
-    renderChart({animateTableHeight:true});
+    const nextOpen=!allOpen;
+    if(nextOpen)for(const m of lastExpandableModels)expandedModels.add(m);
+    else expandedModels.clear();
+    syncExpandAllBtn();
+    const tbody=$('table-body');
+    if(!tbody)return;
+    for(const tr of tbody.querySelectorAll('tr.model-parent[data-model]')){
+      const m=tr.dataset.model;
+      const meta=m?lastExpandableModelMeta.get(m):null;
+      if(!meta)continue;
+      if((tr.dataset.expanded==='true')!==nextOpen){
+        setTableFoldGroup(tbody,tr,m,nextOpen,()=>buildModelTierRows(m,meta.tiers,meta.parentCostUsd,meta.hasRangeCost),{animate:true});
+      }
+    }
   });
   $('period-controls').after(expandAllBtn);
   const estBasisSeg=document.createElement('div');estBasisSeg.className='seg';
@@ -952,8 +972,163 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     };
     anim.oncancel=()=>{if(customBarState===state)customBarState=null;};
   }
+  const foldGroups=new Map();
+  function stopFoldGroupsFor(tbody){
+    if(!tbody)return;
+    const prefix=`${tbody.id}:`;
+    for(const [k,state]of [...foldGroups.entries()]){
+      if(!k.startsWith(prefix))continue;
+      foldGroups.delete(k);
+      for(const a of state.anims)a.cancel();
+      if(!state.open)for(const r of state.rows)r.remove();
+    }
+  }
+  function stopAllFoldGroups(){
+    for(const [k,state]of [...foldGroups.entries()]){
+      foldGroups.delete(k);
+      for(const a of state.anims)a.cancel();
+      if(!state.open)for(const r of state.rows)r.remove();
+    }
+  }
+  function makeFoldCell(content,title=''){
+    const td=node('td','');
+    if(title)td.title=title;
+    const cell=node('div','fold-cell');
+    const inner=node('div','fold-content');
+    if(Array.isArray(content)){
+      for(const item of content)inner.append(typeof item==='string'?document.createTextNode(item):item);
+    }else if(typeof content==='string'){
+      inner.textContent=content;
+    }else if(content){
+      inner.append(content);
+    }
+    cell.append(inner);
+    td.append(cell);
+    return td;
+  }
+  function buildModelTierRows(model,tiers,parentCostUsd,hasRangeCost){
+    const out=[];
+    for(const t of tiers){
+      const trow=node('tr','model-tier-row');
+      trow.dataset.parentModel=model;trow.dataset.tier=t.tier;trow.dataset.foldOwner=model;
+      const pill=node('span','tier-pill',tierLabel(t.tier));
+      const tLabel=makeFoldCell(pill,t.rawNames.size>1?[...t.rawNames].join('\n'):'');
+      const costTip=parentCostUsd>0&&typeof t.costUsd==='number'?`${fmtCost(t.costUsd)} (${(t.costUsd/parentCostUsd*100).toFixed(1)}%)`:'';
+      const tCost=makeFoldCell(hasRangeCost?fmtCost(t.costUsd):'—',costTip);
+      trow.append(tLabel,makeFoldCell(full(t.total)),tCost,...[t.uncached,t.cacheRead,t.cacheWrite,t.output].map(n=>makeFoldCell(full(n))));
+      out.push(trow);
+    }
+    return out;
+  }
+  function setTableFoldGroup(tbody,parentTr,groupId,open,buildRows,{animate=true}={}){
+    if(!tbody||!parentTr)return;
+    if(tbody.id==='proj-table-body')stopProjMorph();
+    const wrapEl=tbody.closest('.table-wrap');
+    if(wrapEl)stopHeightAnim(wrapEl);
+    const key=`${tbody.id}:${groupId}`;
+    parentTr.dataset.expanded=String(open);
+    parentTr.setAttribute('aria-expanded',String(open));
+    const prev=foldGroups.get(key);
+    let rows=prev?.rows?.filter(r=>r.isConnected)||[];
+    if(!rows.length){
+      for(let sib=parentTr.nextElementSibling;sib&&sib.dataset.foldOwner===groupId;sib=sib.nextElementSibling){
+        rows.push(sib);
+      }
+    }
+    if(reducedMotion.matches||!animate||!parentTr.animate){
+      if(prev){foldGroups.delete(key);for(const a of prev.anims)a.cancel();}
+      if(open){
+        if(!rows.length){
+          rows=buildRows();
+          for(const r of rows)r.dataset.foldOwner=groupId;
+          parentTr.after(...rows);
+        }
+      }else{
+        for(const r of rows)r.remove();
+      }
+      return;
+    }
+    const newlyCreated=open&&!rows.length;
+    if(newlyCreated){
+      rows=buildRows();
+      for(const r of rows)r.dataset.foldOwner=groupId;
+      parentTr.after(...rows);
+    }
+    if(!rows.length)return;
+    const snapshots=rows.map(r=>{
+      const cells=[...r.querySelectorAll(':scope > td > .fold-cell')];
+      const contents=[...r.querySelectorAll(':scope > td > .fold-cell > .fold-content')];
+      const natH=Math.max(1,...contents.map(c=>c.getBoundingClientRect().height));
+      const firstCell=cells[0],firstContent=contents[0];
+      let liveH=0,liveOp=0,liveY=-6;
+      if(!newlyCreated&&firstCell){
+        liveH=firstCell.getBoundingClientRect().height;
+        liveOp=Number(getComputedStyle(firstCell).opacity);
+        if(firstContent){
+          const trStr=getComputedStyle(firstContent).transform;
+          if(trStr&&trStr!=='none'){
+            const m=new DOMMatrixReadOnly(trStr);
+            if(Number.isFinite(m.m42))liveY=m.m42;
+          }else{
+            liveY=0;
+          }
+        }
+      }
+      return {row:r,cells,contents,natH,liveH,liveOp,liveY};
+    });
+    if(prev){
+      foldGroups.delete(key);
+      for(const a of prev.anims)a.cancel();
+    }
+    if(!open&&snapshots.every(s=>s.liveH<=0.5)){
+      for(const r of rows)r.remove();
+      return;
+    }
+    const anims=[];
+    let maxEnd=0,lastAnim=null;
+    const track=(a,endMs)=>{anims.push(a);if(endMs>=maxEnd){maxEnd=endMs;lastAnim=a;}};
+    const count=snapshots.length;
+    for(const [idx,snap]of snapshots.entries()){
+      const natH=snap.natH;
+      const fromH=newlyCreated?0:snap.liveH;
+      const toH=open?natH:0;
+      const fromOp=newlyCreated?0:snap.liveOp;
+      const toOp=open?1:0;
+      const fromY=newlyCreated?-6:snap.liveY;
+      const toY=open?0:-6;
+      const distFrac=natH>1?Math.min(1,Math.abs(toH-fromH)/natH):1;
+      const baseDur=open?260:220;
+      const dur=Math.max(140,Math.round(baseDur*Math.sqrt(Math.max(0.2,distFrac))));
+      const delay=prev?0:(open?Math.min(72,idx*18):Math.min(48,(count-1-idx)*12));
+      for(const cell of snap.cells){
+        const a=cell.animate([
+          {height:`${fromH.toFixed(2)}px`,opacity:fromOp},
+          {height:`${toH.toFixed(2)}px`,opacity:toOp},
+        ],{duration:dur,delay,easing:SPAN_EASE,fill:'both'});
+        track(a,dur+delay);
+      }
+      for(const content of snap.contents){
+        const a=content.animate([
+          {transform:`translate3d(0,${fromY.toFixed(2)}px,0)`},
+          {transform:`translate3d(0,${toY.toFixed(2)}px,0)`},
+        ],{duration:dur,delay,easing:SPAN_EASE,fill:'both'});
+        track(a,dur+delay);
+      }
+    }
+    const state={open,rows,anims};
+    foldGroups.set(key,state);
+    const finish=()=>{
+      if(foldGroups.get(key)!==state)return;
+      foldGroups.delete(key);
+      for(const a of state.anims)a.cancel();
+      if(!open)for(const r of state.rows)r.remove();
+    };
+    if(lastAnim)lastAnim.onfinish=finish;
+    else finish();
+  }
   function stopAllHeightAnims(){
     for(const el of [...heightAnims.keys()])stopHeightAnim(el);
+    stopAllFoldGroups();
     stopCustomBarAnim(period!=='custom');
     const wrap=$('selection-projects-wrap');
     stopSelectionWrapAnim(selProjWrapState?!selProjWrapState.open:(wrap?wrap.hidden:null));
@@ -1634,7 +1809,9 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       }
     }
     $('table-head').replaceChildren(...[w('模型','Model'),w('总计','Total'),w('等效额度','API equiv.'),w('未缓存','Uncached'),w('缓存读','Cache read'),w('缓存写','Cache write'),w('输出','Output')].map(label=>node('th','',label)));
-    $('table-body').replaceChildren();tableFoot.replaceChildren();
+    const detailsTbody=$('table-body');
+    stopFoldGroupsFor(detailsTbody);
+    detailsTbody.replaceChildren();tableFoot.replaceChildren();
     const rangeTotals=totals(buckets[0].from,buckets.at(-1).to,true);
     const rangeCost=fmtCost(rangeTotals.costUsd);
     const summaryNodes=[node('strong','',compact(rangeTotals.total)+' Token'),node('i','row-sep'),node('span','',w(`${full(rangeTotals.requests)} 次请求`,`${full(rangeTotals.requests)} requests`))];
@@ -1642,10 +1819,9 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     chartSummary.replaceChildren(...summaryNodes);
     const sortedModels=Object.entries(rangeTotals.models).sort((a,b)=>b[1].total-a[1].total);
     lastExpandableModels=sortedModels.filter(([,r])=>r.tiers&&r.tiers.size>1).map(([m])=>m);
-    const allExpanded=lastExpandableModels.length>0&&lastExpandableModels.every(m=>expandedModels.has(m));
-    expandAllBtn.hidden=!lastExpandableModels.length;
-    expandAllBtn.setAttribute('aria-pressed',String(allExpanded));
-    expandAllBtn.textContent=allExpanded?w('折叠强度','Collapse tiers'):w('展开强度','Expand tiers');
+    lastExpandableModelMeta.clear();
+    syncExpandAllBtn();
+    const hasRangeCost=rangeTotals.costUsd!==null;
     const sumRow={total:0,costUsd:0,uncached:0,cacheRead:0,cacheWrite:0,output:0};
     for(const [model,r]of sortedModels){
       const tiers=[...(r.tiers?.values()||[])].sort((a,b)=>TIER_ORDER.indexOf(a.tier)-TIER_ORDER.indexOf(b.tier));
@@ -1654,11 +1830,17 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       const row=node('tr',expandable?'model-parent':''),label=node('td',''),dot=node('span','dot');
       dot.style.setProperty('--model-color',color(model));
       if(expandable){
+        lastExpandableModelMeta.set(model,{tiers,parentCostUsd:r.costUsd,hasRangeCost});
         row.dataset.expanded=String(expanded);
         row.dataset.model=model;
         row.tabIndex=0;
         row.setAttribute('aria-expanded',String(expanded));
-        const toggle=()=>{if(expandedModels.has(model))expandedModels.delete(model);else expandedModels.add(model);renderChart({animateTableHeight:true});};
+        const toggle=()=>{
+          const nextOpen=!expandedModels.has(model);
+          if(nextOpen)expandedModels.add(model);else expandedModels.delete(model);
+          syncExpandAllBtn();
+          setTableFoldGroup(detailsTbody,row,model,nextOpen,()=>buildModelTierRows(model,tiers,r.costUsd,hasRangeCost),{animate:true});
+        };
         row.addEventListener('click',toggle);
         row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});
         label.append(node('span','fold-caret','▸'));
@@ -1668,23 +1850,12 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       label.append(dot,document.createTextNode(model));
       if(expandable)label.append(node('span','variant-tag',String(tiers.length)));
       else if(tiers.length===1&&tiers[0].tier!=='default')label.append(node('span','variant-tag',tierLabel(tiers[0].tier)));
-      const costCell=node('td','',rangeTotals.costUsd!==null?fmtCost(r.costUsd):'—');
+      const costCell=node('td','',hasRangeCost?fmtCost(r.costUsd):'—');
       if(rangeTotals.costUsd>0&&typeof r.costUsd==='number')costCell.title=`${fmtCost(r.costUsd)} (${(r.costUsd/rangeTotals.costUsd*100).toFixed(1)}%)`;
       row.append(label,node('td','',full(r.total)),costCell,...[r.uncached,r.cacheRead,r.cacheWrite,r.output].map(n=>node('td','',full(n))));
-      $('table-body').append(row);
+      detailsTbody.append(row);
       if(expanded){
-        for(const t of tiers){
-          const trow=node('tr','model-tier-row');
-          trow.dataset.parentModel=model;trow.dataset.tier=t.tier;
-          const tLabel=node('td','');
-          const pill=node('span','tier-pill',tierLabel(t.tier));
-          tLabel.append(pill);
-          if(t.rawNames.size>1)tLabel.title=[...t.rawNames].join('\n');
-          const tCost=node('td','',rangeTotals.costUsd!==null?fmtCost(t.costUsd):'—');
-          if(r.costUsd>0&&typeof t.costUsd==='number')tCost.title=`${fmtCost(t.costUsd)} (${(t.costUsd/r.costUsd*100).toFixed(1)}%)`;
-          trow.append(tLabel,node('td','',full(t.total)),tCost,...[t.uncached,t.cacheRead,t.cacheWrite,t.output].map(n=>node('td','',full(n))));
-          $('table-body').append(trow);
-        }
+        detailsTbody.append(...buildModelTierRows(model,tiers,r.costUsd,hasRangeCost));
       }
       for(const k of Object.keys(sumRow))sumRow[k]+=r[k]||0;
     }
@@ -1898,10 +2069,33 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     emptyEl.hidden=true;wrapEl.hidden=false;
     $('proj-table-head').replaceChildren(...[w('项目','Project'),w('占比','Share'),w('总计','Total'),w('等效额度','API equiv.'),w('缓存命中','Cache hit'),w('请求','Req'),w('最近活跃','Last active')].map(label=>node('th','',label)));
     const tbody=$('proj-table-body'),tfoot=$('proj-table-foot');
+    stopFoldGroupsFor(tbody);
     tbody.replaceChildren();tfoot.replaceChildren();
     const maxTok=Math.max(1,items[0]?.total||1);
     const shouldAnim=animate&&!reducedMotion.matches;
     const fmtHit=(u,r)=>u+r>0?`${(r/(u+r)*100).toFixed(1)}%`:'—';
+    const buildProjModelRows=(projKey,modelRows,projTotal)=>{
+      const out=[];
+      for(const m of modelRows){
+        const mtr=node('tr','proj-model-row');
+        mtr.dataset.foldOwner=projKey;
+        const mWrap=node('span','proj-model-name');
+        const mDot=node('i','dot');mDot.style.setProperty('--model-color',color(m.model));
+        mWrap.append(mDot,document.createTextNode(m.model));
+        const mShare=projTotal>0?`${(m.total/projTotal*100).toFixed(1)}%`:'0.0%';
+        mtr.append(
+          makeFoldCell(mWrap),
+          makeFoldCell(mShare),
+          makeFoldCell(compact(m.total),`${full(m.total)} Token`),
+          makeFoldCell(hasCost?fmtCost(m.costUsd):'—'),
+          makeFoldCell(fmtHit(m.uncached,m.cacheRead)),
+          makeFoldCell(full(m.requests)),
+          makeFoldCell('—'),
+        );
+        out.push(mtr);
+      }
+      return out;
+    };
     const anyExpandable=items.some(p=>Object.keys(p.models||{}).length>0);
     tableEl.dataset.expandable=String(anyExpandable);
     const sumAll={total:0,costUsd:0,uncached:0,cacheRead:0,requests:0};
@@ -1928,7 +2122,12 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         tr.dataset.expanded=String(expanded);
         tr.tabIndex=0;
         tr.setAttribute('aria-expanded',String(expanded));
-        const toggle=()=>{if(expandedProjects.has(p.key))expandedProjects.delete(p.key);else expandedProjects.add(p.key);renderProjects({animateHeight:true});};
+        const toggle=()=>{
+          hideTooltip(false);
+          const nextOpen=!expandedProjects.has(p.key);
+          if(nextOpen)expandedProjects.add(p.key);else expandedProjects.delete(p.key);
+          setTableFoldGroup(tbody,tr,p.key,nextOpen,()=>buildProjModelRows(p.key,modelRows,p.total),{animate:true});
+        };
         tr.addEventListener('click',toggle);
         tr.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});
         line.append(node('span','fold-caret','▸'));
@@ -1972,19 +2171,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       tr.append(nameTd,node('td','',sharePct),totCell,costCell,hitCell,reqCell,dateCell);
       tbody.append(tr);
       if(expanded){
-        for(const m of modelRows){
-          const mtr=node('tr','proj-model-row');
-          const mTd=node('td','');
-          const mWrap=node('span','proj-model-name');
-          const mDot=node('i','dot');mDot.style.setProperty('--model-color',color(m.model));
-          mWrap.append(mDot,document.createTextNode(m.model));
-          mTd.append(mWrap);
-          const mShare=p.total>0?`${(m.total/p.total*100).toFixed(1)}%`:'0.0%';
-          const mTot=node('td','',compact(m.total));mTot.title=`${full(m.total)} Token`;
-          const mCost=node('td','',hasCost?fmtCost(m.costUsd):'—');
-          mtr.append(mTd,node('td','',mShare),mTot,mCost,node('td','',fmtHit(m.uncached,m.cacheRead)),node('td','',full(m.requests)),node('td','','—'));
-          tbody.append(mtr);
-        }
+        tbody.append(...buildProjModelRows(p.key,modelRows,p.total));
       }
       sumAll.total+=p.total;sumAll.costUsd+=p.costUsd||0;sumAll.uncached+=p.uncached;sumAll.cacheRead+=p.cacheRead;sumAll.requests+=p.requests;
     }
