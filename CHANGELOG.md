@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0 — 2026-11-30
+
+- Add privacy-preserving per-project token usage tracking, historical metadata backfill, a dedicated `Projects` tab, and per-day/week project breakdowns below the Activity heatmap.
+- Replace single-color project share bars with proportional multi-model stacked segments across both the Activity day breakdown and the `Projects` tab, paired with floating tooltips listing each model's share and highlighting the hovered segment.
+- Upgrade Token Usage motion across the board: continuously interruptible container and custom-bar height transitions, animated gliding and volume-morphing hover tooltips, delayed heatmap hover afterglow with stackable additive concentric click ripples, per-object spatial FLIP morph transitions for Details bar charts and Activity heatmaps, and interruptible expand/collapse accordion transitions for thinking-effort tiers and per-project model rows.
+- Emphasize quota reset dates/countdowns while softening secondary equivalent API cost figures, and eliminate scrollbar flicker during inline Token Usage and Speed popup expand animations.
+- Stabilize live streaming TPS with a sliding byte window and short tool-burst filtering, and include `pricing.mjs`, `quota-estimate.mjs`, and `local-summaries.mjs` in the standalone IDE VSIX allowlist.
+
 ## 0.10.2 — 2026-11-29
 
 - Rename the project, UI surfaces, CLI/IDE adapters, documentation, README previews, self-updater, and release artifacts from `Antigrative Dashboard` to `Antigravity Dashboard`.
