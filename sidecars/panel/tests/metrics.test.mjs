@@ -218,3 +218,28 @@ test('thinking PLANNER_RESPONSE (GENERATING) counts as Model time with liveStrea
   assert.equal(prevTurnDaemon.liveTiming.activeToolStartedAt, null);
   assert.equal(prevTurnDaemon.liveTiming.activeModelStartedAt, null);
 });
+
+test('sub-250ms tool bursts never absorb TTFT and short-tool-window spikes are quarantined from outputTps and tpsHistory', () => {
+  const data = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-11-29T17:46:28Z', viewableAt: '2026-11-29T17:46:39Z', finishedGeneratingAt: '2026-11-29T17:46:47Z' }, plannerResponse: { toolCalls: [{}] } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-11-29T17:46:51Z', viewableAt: '2026-11-29T17:47:05.427Z', finishedGeneratingAt: '2026-11-29T17:47:05.658Z' }, plannerResponse: { toolCalls: [{}] } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-11-29T17:48:50Z', viewableAt: '2026-11-29T17:49:02.573Z', finishedGeneratingAt: '2026-11-29T17:49:02.837Z' }, plannerResponse: { toolCalls: [{}] } },
+      ],
+      generatorMetadata: [
+        // Normal sustained 8s request: 800 tokens / 8s = 100 tok/s
+        { stepIndices: [1], chatModel: { usage: { responseId: 'r-normal', inputTokens: '1000', outputTokens: '800', responseOutputTokens: '100', thinkingOutputTokens: '700' }, streamingDuration: '8s', timeToFirstToken: '11s' } },
+        // Sub-250ms burst (0.231s) after 14.25s TTFT: must NOT become 193 / 14.48 = 13.3 tok/s
+        { stepIndices: [2], chatModel: { usage: { responseId: 'r-sub250', inputTokens: '1000', outputTokens: '193', responseOutputTokens: '103', thinkingOutputTokens: '90' }, streamingDuration: '0.231s', timeToFirstToken: '14.25s' } },
+        // Short tool-window burst (0.264s) after 11.64s TTFT: must NOT become 261 / 0.264 = 989 tok/s
+        { stepIndices: [3], chatModel: { usage: { responseId: 'r-burst', inputTokens: '1000', outputTokens: '261', responseOutputTokens: '107', thinkingOutputTokens: '154' }, streamingDuration: '0.264s', timeToFirstToken: '11.64s' } },
+      ],
+    },
+  });
+  assert.equal(data.outputTps, 100);
+  assert.equal(data.latestOutputTps, 100);
+  assert.deepEqual(data.tpsHistory, [{ tps: 100, duration: 8 }]);
+});

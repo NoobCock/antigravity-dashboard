@@ -25,9 +25,7 @@ module.exports = function installAgPulseInlineWidget() {
   const SAMPLE_OPTIONS=[500,1000,2000,5000];
   let sampleIntervalMs=SAMPLE_OPTIONS.includes(Number(localGet('ag-pulse-tps-interval')))?Number(localGet('ag-pulse-tps-interval')):1000;
   let tpsSeries=[],tpsSeriesConvo=null,tpsChartHoverIdx=null,sampleTimerId=null,liveTimerId=null;
-  let streamState={convo:null,stepIdx:-1,baseBackendBytes:0,domBaseBytes:0,prevBytes:0,prevAt:0,liveTps:null,lastCompletedReqs:-1};
-  const utf8Encoder=typeof TextEncoder==='function'?new TextEncoder():null;
-  const domUtf8Len=str=>utf8Encoder?utf8Encoder.encode(str).length:str.length*2;
+  let streamState={convo:null,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,lastCompletedReqs:-1};
   let nativeUsageStyle=null,nativeUsageFrame=null,cardAnim=null,cardBodyAnim=null,miniAnim=null;
   const activeExitItems=new Set();
   const NATIVE_USAGE_STYLE_ID='ag-pulse-native-usage-css';
@@ -1154,14 +1152,6 @@ module.exports = function installAgPulseInlineWidget() {
     $('mini-speed-row')?.classList.toggle('live-active',m.active||tl.active);
     text('mini-speed-times',!speed&&!running?t('waitingRequest'):`${t('miniModel')} ${shortElapsed(m.total)} · ${t('miniTool')} ${shortElapsed(tl.total)}`);
   }
-  function activeDomResponseBytes(){
-    try{
-      const view=document.querySelector('[data-testid="conversation-view"]')||document;
-      const responses=view.querySelectorAll('[data-testid="agent-response"]');
-      const last=responses.length?responses[responses.length-1]:null;
-      return last?domUtf8Len(last.textContent||''):0;
-    }catch{return 0;}
-  }
   function effectiveAvgTps(speed){
     return typeof speed?.outputTps==='number'&&Number.isFinite(speed.outputTps)?speed.outputTps:(typeof speed?.tps==='number'&&Number.isFinite(speed.tps)?speed.tps:null);
   }
@@ -1173,7 +1163,7 @@ module.exports = function installAgPulseInlineWidget() {
     return Boolean(lt?.isRunning&&(speed?.liveStream||(lt?.activeModelStartedAt&&!lt?.activeToolStartedAt)));
   }
   function resetStreamState(cid=null,reqs=-1){
-    streamState={convo:cid,stepIdx:-1,baseBackendBytes:0,domBaseBytes:0,prevBytes:0,prevAt:0,liveTps:null,lastCompletedReqs:reqs};
+    streamState={convo:cid,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,lastCompletedReqs:reqs};
   }
   function seedTpsSeries(speed){
     if(!speed)return;
@@ -1201,6 +1191,7 @@ module.exports = function installAgPulseInlineWidget() {
       streamState.lastCompletedReqs=reqs;
       streamState.liveTps=null;
       streamState.stepIdx=-1;
+      streamState.samples=[];
       const val=effectiveLatestTps(speed);
       if(val!==null){
         tpsSeries.push(Math.round(val*10)/10);
@@ -1212,28 +1203,37 @@ module.exports = function installAgPulseInlineWidget() {
     const speed=data?.speed;
     if(!speed)return;
     seedTpsSeries(speed);
-    if(!isModelActivelyGenerating(speed)){
-      if(streamState.liveTps!==null){
+    const ls=speed.liveStream;
+    if(!isModelActivelyGenerating(speed)||!ls){
+      if(streamState.liveTps!==null||streamState.stepIdx!==-1){
         streamState.liveTps=null;
         streamState.stepIdx=-1;
+        streamState.samples=[];
         renderLiveTpsReadouts();
       }
       return;
     }
     const now=Date.now();
-    const ls=speed.liveStream;
-    const stepIdx=ls?.stepIndex??(typeof speed.steps==='number'?speed.steps:0);
-    const domBytes=activeDomResponseBytes();
-    const backendBytes=typeof ls?.bytes==='number'?ls.bytes:0;
+    const stepIdx=ls.stepIndex??(typeof speed.steps==='number'?speed.steps:0);
+    const backendBytes=typeof ls.bytes==='number'&&Number.isFinite(ls.bytes)&&ls.bytes>=0?ls.bytes:0;
     if(streamState.stepIdx!==stepIdx){
+      const startMs=ls.startedAt?Date.parse(ls.startedAt):NaN;
+      const effectiveStart=Number.isFinite(startMs)&&startMs<=now?startMs:now;
       streamState.stepIdx=stepIdx;
-      streamState.baseBackendBytes=backendBytes;
-      streamState.domBaseBytes=domBytes;
-      streamState.prevBytes=backendBytes;
-      streamState.prevAt=now;
-      const startMs=ls?.startedAt?Date.parse(ls.startedAt):NaN;
-      if(backendBytes>0&&Number.isFinite(startMs)&&now-startMs>=250){
-        streamState.liveTps=(backendBytes/3.7)/((now-startMs)/1000);
+      streamState.startedAtMs=effectiveStart;
+      streamState.lastBytes=backendBytes;
+      streamState.lastByteAt=now;
+      streamState.lastPlotAt=0;
+      streamState.liveTps=null;
+      streamState.samples=backendBytes>0&&now-effectiveStart>=1000
+        ? [{at:effectiveStart,bytes:0},{at:now,bytes:backendBytes}]
+        : [{at:now,bytes:backendBytes}];
+      if(backendBytes>0&&now-effectiveStart>=1000){
+        const raw=(backendBytes/3.7)/((now-effectiveStart)/1000);
+        const avgRef=effectiveAvgTps(speed);
+        const cap=avgRef&&avgRef>0?Math.max(600,avgRef*5):1200;
+        streamState.liveTps=Math.min(raw,cap);
+        streamState.lastPlotAt=now;
         tpsSeries.push(Math.round(streamState.liveTps*10)/10);
         if(tpsSeries.length>40)tpsSeries.shift();
       }
@@ -1241,40 +1241,53 @@ module.exports = function installAgPulseInlineWidget() {
       if(cardName==='speed')renderTpsChart();
       return;
     }
-    if(backendBytes>streamState.baseBackendBytes){
-      streamState.baseBackendBytes=backendBytes;
-      streamState.domBaseBytes=domBytes;
+    if(backendBytes>streamState.lastBytes){
+      streamState.samples.push({at:now,bytes:backendBytes});
+      streamState.lastBytes=backendBytes;
+      streamState.lastByteAt=now;
+      const winMs=Math.max(3000,sampleIntervalMs*3);
+      while(streamState.samples.length>2&&now-streamState.samples[1].at>winMs*2)streamState.samples.shift();
+      const minSpanMs=Math.max(1000,sampleIntervalMs);
+      let ref=streamState.samples[0];
+      for(let i=streamState.samples.length-2;i>=0;i--){
+        if(now-streamState.samples[i].at>=minSpanMs){ref=streamState.samples[i];break;}
+      }
+      const spanSec=(now-ref.at)/1000;
+      const dBytes=backendBytes-ref.bytes;
+      if(spanSec>=0.5&&dBytes>0){
+        const winTps=(dBytes/3.7)/spanSec;
+        const avgRef=effectiveAvgTps(speed);
+        const cap=avgRef&&avgRef>0?Math.max(600,avgRef*5):1200;
+        const bounded=spanSec<2.5?Math.min(winTps,cap):winTps;
+        streamState.liveTps=streamState.liveTps!==null?streamState.liveTps*0.4+bounded*0.6:bounded;
+        if(now-streamState.lastPlotAt>=Math.max(350,sampleIntervalMs*0.8)){
+          streamState.lastPlotAt=now;
+          tpsSeries.push(Math.round(streamState.liveTps*10)/10);
+          if(tpsSeries.length>40)tpsSeries.shift();
+        }
+      }
+      renderLiveTpsReadouts();
+      if(cardName==='speed')renderTpsChart();
+      return;
     }
-    const effectiveBytes=Math.max(backendBytes,streamState.baseBackendBytes+Math.max(0,domBytes-streamState.domBaseBytes));
-    const dt=(now-streamState.prevAt)/1000;
-    if(dt<0.2)return;
-    const dBytes=Math.max(0,effectiveBytes-streamState.prevBytes);
-    streamState.prevBytes=effectiveBytes;
-    streamState.prevAt=now;
-    if(dBytes>0){
-      const inst=(dBytes/3.7)/dt;
-      streamState.liveTps=streamState.liveTps!==null?streamState.liveTps*0.35+inst*0.65:inst;
-      tpsSeries.push(Math.round(streamState.liveTps*10)/10);
-      if(tpsSeries.length>40)tpsSeries.shift();
-    }else if(streamState.liveTps!==null&&ls?.hasFirstToken){
-      streamState.liveTps=streamState.liveTps*0.68;
-      if(streamState.liveTps<0.5)streamState.liveTps=0;
-      tpsSeries.push(Math.round(streamState.liveTps*10)/10);
-      if(tpsSeries.length>40)tpsSeries.shift();
+    // Never decay live TPS exponentially on zero-byte gaps or step transitions.
+    // Hold briefly during chunk buffering; if stalled >= 4s, clear liveTps so
+    // the readout cleanly falls back to Session Avg / Last instead of crashing near 0.
+    if(streamState.liveTps!==null&&now-streamState.lastByteAt>=4000){
+      streamState.liveTps=null;
+      renderLiveTpsReadouts();
     }
-    renderLiveTpsReadouts();
-    if(cardName==='speed')renderTpsChart();
   }
   function renderLiveTpsReadouts(){
     if(!root||!data)return;
     const speed=data.speed;
     const avg=effectiveAvgTps(speed);
     const latest=effectiveLatestTps(speed);
-    const live=isModelActivelyGenerating(speed)&&typeof streamState.liveTps==='number'&&Number.isFinite(streamState.liveTps)?streamState.liveTps:null;
-    const heroVal=live!==null?live:(latest??avg);
-    text('tps',rate(live!==null&&live>0?live:avg));
-    text('speed-hero-tps',rate(heroVal));
-    text('mini-speed-tps',typeof heroVal==='number'&&Number.isFinite(heroVal)?`${rate(heroVal)} tok/s`:'—');
+    const live=isModelActivelyGenerating(speed)&&typeof streamState.liveTps==='number'&&Number.isFinite(streamState.liveTps)&&streamState.liveTps>0?streamState.liveTps:null;
+    const sessionVal=live!==null?live:(avg??latest);
+    text('tps',rate(sessionVal));
+    text('speed-hero-tps',rate(sessionVal));
+    text('mini-speed-tps',typeof sessionVal==='number'&&Number.isFinite(sessionVal)?`${rate(sessionVal)} tok/s`:'—');
     text('mini-speed-avg',typeof avg==='number'&&Number.isFinite(avg)?`${t('tpsAvg')} ${rate(avg)}`:'');
     const lastStr=live!==null?rate(live):typeof latest==='number'?rate(latest):speed?.latestRateStatus==='unreliable'?t('timingUnreliable'):speed?.latestRateStatus==='legacy'?t('ratePending'):rate(latest);
     const avgStr=speed?.latestRateStatus==='legacy'?t('ratePending'):rate(avg);
@@ -1674,7 +1687,7 @@ module.exports = function installAgPulseInlineWidget() {
     text('ttft',seconds(speed?.ttftSeconds));
     text('tokens',speed?`${count(speed.counts.responseOutput)} / ${count(speed.counts.thinkingOutput)}`:'—');
     syncCompletedTpsSample(speed);
-    if(isModelActivelyGenerating(speed))sampleLiveStreamingTps();
+    sampleLiveStreamingTps();
     renderLiveTpsReadouts();
     renderTpsChart();
     updateLiveTiming();

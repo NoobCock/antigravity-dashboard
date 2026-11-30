@@ -249,7 +249,7 @@ export function trajectoryMetrics(response) {
       }
     }
     if (fullGenSeconds !== null && duration !== null) fullGenSeconds = Math.max(fullGenSeconds, duration);
-    if (fullGenSeconds === null) {
+    if (fullGenSeconds === null && (duration === null || duration >= 0.25)) {
       if ((thinking ?? 0) > 0 && ttft !== null && ttft > 0) fullGenSeconds = ttft + (duration ?? 0);
       else if (duration !== null && duration > 0) fullGenSeconds = duration;
     }
@@ -375,7 +375,7 @@ export function trajectoryMetrics(response) {
       }
     }
   }
-  const outputSamples = samples.filter(s => typeof s.outputTps === 'number' && Number.isFinite(s.outputTps) && s.outputTps > 0 && s.outputTps < 2000 && !s.reasons.includes('duplicate-scope') && !s.reasons.includes('retry-scope') && !s.reasons.includes('token-scope'));
+  const outputSamples = samples.filter(s => typeof s.outputTps === 'number' && Number.isFinite(s.outputTps) && s.outputTps > 0 && s.outputTps < 2000 && !s.reasons.length);
   const totalGenSeconds = outputSamples.reduce((sum, s) => sum + s.fullGenSeconds, 0);
   const totalGenTokens = outputSamples.reduce((sum, s) => sum + s.totalOut, 0);
   const outputTps = totalGenSeconds > 0 ? totalGenTokens / totalGenSeconds : null;

@@ -25,7 +25,7 @@ let usageDashboard=null,usageGuideDismissed=false;
 const SAMPLE_OPTIONS=[500,1000,2000,5000];
 let sampleIntervalMs=SAMPLE_OPTIONS.includes(Number(localGet('ag-pulse-tps-interval')))?Number(localGet('ag-pulse-tps-interval')):1000;
 let tpsSeries=[],tpsSeriesConvo=null,tpsChartHoverIdx=null,sampleTimer=null;
-let streamState={stepIdx:-1,prevBytes:0,prevAt:0,liveTps:null,lastCompletedReqs:-1};
+let streamState={stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,lastCompletedReqs:-1};
 const CTX_COLORS={chat:'#3b82f6',tools:'#f59e0b',system:'#8b5cf6',subagents:'#10b981',skills:'#ec4899',plugins:'#06b6d4',mcp:'#f97316',other:'#94a3b8'};
 const CTX_LABELS={chat:'ctxChat',tools:'ctxTools',system:'ctxSystem',subagents:'ctxSubagents',skills:'ctxSkills',plugins:'ctxPlugins',mcp:'ctxMcp',other:'ctxOther'};
 const host = window.sidecar;
@@ -134,7 +134,7 @@ function seedTpsSeries(speed) {
   const cid = speed.conversationId || '';
   if (tpsSeriesConvo !== cid) {
     tpsSeriesConvo = cid;
-    streamState = { stepIdx: -1, prevBytes: 0, prevAt: 0, liveTps: null, lastCompletedReqs: typeof speed.requests === 'number' ? speed.requests : 0 };
+    streamState = { stepIdx: -1, samples: [], startedAtMs: 0, lastBytes: 0, lastByteAt: 0, lastPlotAt: 0, liveTps: null, lastCompletedReqs: typeof speed.requests === 'number' ? speed.requests : 0 };
     const hist = (speed.tpsHistory || []).map(p => p?.tps).filter(n => typeof n === 'number' && Number.isFinite(n) && n > 0);
     if (hist.length) tpsSeries = hist.slice(-24);
     else {
@@ -155,37 +155,73 @@ function syncCompletedTpsSample(speed) {
     streamState.lastCompletedReqs = reqs;
     streamState.liveTps = null;
     streamState.stepIdx = -1;
+    streamState.samples = [];
     const val = effectiveLatestTps(speed);
     if (val !== null) { tpsSeries.push(Math.round(val * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift(); }
   }
 }
 function sampleLiveStreamingTps() {
   const speed = snapshot?.speed;
-  if (!speed || !isModelGenerating(speed)) {
+  const ls = speed?.liveStream;
+  if (!speed || !isModelGenerating(speed) || !ls) {
     streamState.liveTps = null;
     streamState.stepIdx = -1;
+    streamState.samples = [];
     return;
   }
-  const now = Date.now(), ls = speed.liveStream;
-  const stepIdx = ls?.stepIndex ?? (speed.steps || 0);
-  const bytes = typeof ls?.bytes === 'number' ? ls.bytes : 0;
+  const now = Date.now();
+  const stepIdx = ls.stepIndex ?? (speed.steps || 0);
+  const bytes = typeof ls.bytes === 'number' && Number.isFinite(ls.bytes) && ls.bytes >= 0 ? ls.bytes : 0;
   if (streamState.stepIdx !== stepIdx) {
-    streamState.stepIdx = stepIdx; streamState.prevBytes = bytes; streamState.prevAt = now;
-    const startMs = ls?.startedAt ? Date.parse(ls.startedAt) : NaN;
-    if (bytes > 0 && Number.isFinite(startMs) && now + serverOffset - startMs >= 250) {
-      streamState.liveTps = (bytes / 3.7) / ((now + serverOffset - startMs) / 1000);
+    const startMs = ls.startedAt ? Date.parse(ls.startedAt) - serverOffset : NaN;
+    const effectiveStart = Number.isFinite(startMs) && startMs <= now ? startMs : now;
+    streamState.stepIdx = stepIdx;
+    streamState.startedAtMs = effectiveStart;
+    streamState.lastBytes = bytes;
+    streamState.lastByteAt = now;
+    streamState.lastPlotAt = 0;
+    streamState.liveTps = null;
+    streamState.samples = bytes > 0 && now - effectiveStart >= 1000
+      ? [{ at: effectiveStart, bytes: 0 }, { at: now, bytes }]
+      : [{ at: now, bytes }];
+    if (bytes > 0 && now - effectiveStart >= 1000) {
+      const raw = (bytes / 3.7) / ((now - effectiveStart) / 1000);
+      const avgRef = effectiveAvgTps(speed);
+      const cap = avgRef && avgRef > 0 ? Math.max(600, avgRef * 5) : 1200;
+      streamState.liveTps = Math.min(raw, cap);
+      streamState.lastPlotAt = now;
       tpsSeries.push(Math.round(streamState.liveTps * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift();
     }
     return;
   }
-  const dt = (now - streamState.prevAt) / 1000;
-  if (dt < 0.2) return;
-  const dBytes = Math.max(0, bytes - streamState.prevBytes);
-  streamState.prevBytes = bytes; streamState.prevAt = now;
-  if (dBytes > 0) {
-    const inst = (dBytes / 3.7) / dt;
-    streamState.liveTps = streamState.liveTps !== null ? streamState.liveTps * 0.35 + inst * 0.65 : inst;
-    tpsSeries.push(Math.round(streamState.liveTps * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift();
+  if (bytes > streamState.lastBytes) {
+    streamState.samples.push({ at: now, bytes });
+    streamState.lastBytes = bytes;
+    streamState.lastByteAt = now;
+    const winMs = Math.max(3000, sampleIntervalMs * 3);
+    while (streamState.samples.length > 2 && now - streamState.samples[1].at > winMs * 2) streamState.samples.shift();
+    const minSpanMs = Math.max(1000, sampleIntervalMs);
+    let ref = streamState.samples[0];
+    for (let i = streamState.samples.length - 2; i >= 0; i--) {
+      if (now - streamState.samples[i].at >= minSpanMs) { ref = streamState.samples[i]; break; }
+    }
+    const spanSec = (now - ref.at) / 1000;
+    const dBytes = bytes - ref.bytes;
+    if (spanSec >= 0.5 && dBytes > 0) {
+      const winTps = (dBytes / 3.7) / spanSec;
+      const avgRef = effectiveAvgTps(speed);
+      const cap = avgRef && avgRef > 0 ? Math.max(600, avgRef * 5) : 1200;
+      const bounded = spanSec < 2.5 ? Math.min(winTps, cap) : winTps;
+      streamState.liveTps = streamState.liveTps !== null ? streamState.liveTps * 0.4 + bounded * 0.6 : bounded;
+      if (now - streamState.lastPlotAt >= Math.max(350, sampleIntervalMs * 0.8)) {
+        streamState.lastPlotAt = now;
+        tpsSeries.push(Math.round(streamState.liveTps * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift();
+      }
+    }
+    return;
+  }
+  if (streamState.liveTps !== null && now - streamState.lastByteAt >= 4000) {
+    streamState.liveTps = null;
   }
 }
 function renderTpsChart() {
@@ -238,7 +274,16 @@ function restartSampleTimer() {
   clearInterval(sampleTimer);
   sampleTimer = setInterval(() => {
     if (snapshot?.speed && isModelGenerating(snapshot.speed)) {
+      const prev = streamState.liveTps;
       sampleLiveStreamingTps();
+      if (streamState.liveTps !== prev) {
+        const speed = snapshot.speed, avgVal = effectiveAvgTps(speed), latestVal = effectiveLatestTps(speed);
+        const liveVal = typeof streamState.liveTps === 'number' && Number.isFinite(streamState.liveTps) && streamState.liveTps > 0 ? streamState.liveTps : null;
+        $('strip-tps').textContent = rate(liveVal !== null ? liveVal : (avgVal ?? latestVal));
+        const lastTpsStr = liveVal !== null ? rate(liveVal) : typeof latestVal === 'number' ? rate(latestVal) : speed?.latestRateStatus==='unreliable'?t('timingUnreliable'):speed?.latestRateStatus==='legacy'?t('ratePending'):rate(latestVal);
+        const avgTpsStr = speed?.latestRateStatus==='legacy'?t('ratePending'):rate(avgVal);
+        if ($('tps-last-avg')) $('tps-last-avg').textContent = `${lastTpsStr} / ${avgTpsStr}`;
+      }
       if (selectedCard === 'speed') renderTpsChart();
     }
   }, sampleIntervalMs);
@@ -303,9 +348,11 @@ function render() {
   if (group) select.value = group.id;
   for (const element of document.querySelectorAll('.group-name')) element.textContent = group ? groupLabel(group) : '—';
   renderQuota('5h','five'); renderQuota('weekly','week');
+  syncCompletedTpsSample(speed);
+  sampleLiveStreamingTps();
   const avgVal = effectiveAvgTps(speed), latestVal = effectiveLatestTps(speed);
-  const liveVal = isModelGenerating(speed) && typeof streamState.liveTps === 'number' ? streamState.liveTps : null;
-  $('strip-tps').textContent = rate(liveVal !== null && liveVal > 0 ? liveVal : avgVal);
+  const liveVal = isModelGenerating(speed) && typeof streamState.liveTps === 'number' && Number.isFinite(streamState.liveTps) && streamState.liveTps > 0 ? streamState.liveTps : null;
+  $('strip-tps').textContent = rate(liveVal !== null ? liveVal : (avgVal ?? latestVal));
   $('speed-tab').title=rate(avgVal)+' tok/s';
   $('session-steps').textContent = speed ? t('rounds',{rounds:speed.rounds,steps:speed.steps}) : '';
   $('strip-model').textContent = speed?.model || t('waitingRequest');
@@ -315,8 +362,6 @@ function render() {
   const avgTpsStr = speed?.latestRateStatus==='legacy'?t('ratePending'):rate(avgVal);
   if ($('tps-last-avg')) $('tps-last-avg').textContent = `${lastTpsStr} / ${avgTpsStr}`;
   $('token-detail').textContent = speed ? `${count(speed.counts.responseOutput)} / ${count(speed.counts.thinkingOutput)}` : '—';
-  syncCompletedTpsSample(speed);
-  if (isModelGenerating(speed)) sampleLiveStreamingTps();
   renderTpsChart();
   updateLiveTiming();
   const savedNote=speed?.restoredFromHistory?t('savedStats',{time:speed.savedAt?language.resetDate(speed.savedAt):'—'}):'';
