@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,rm,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
-import {UsageLedger,DesktopUsage,usageRecords,dateKey} from '../usage.mjs';
+import {UsageLedger,DesktopUsage,usageRecords,dateKey,extractProjectFromSummary,UNASSIGNED_PROJECT_KEY} from '../usage.mjs';
 import {canonicalModelName,modelEffortTier} from '../pricing.mjs';
 import {MetricsStore} from '../store.mjs';
 import {parseSummariesProto,readLocalSummaries} from '../local-summaries.mjs';
@@ -136,4 +136,73 @@ test('smart model merging canonicalizes known and future model variants and popu
  assert.equal(modelEffortTier('claude-sonnet-5-5-medium'),'medium');
  assert.equal(modelEffortTier('Gemini 3.8 Flash (Low)'),'low');
  assert.equal(summary.todayCostUsd,1.5);
+});
+
+test('per-project extraction, proto decoding, metadata backfill, and date-scoped aggregation preserve privacy',async t=>{
+ // URI normalization merges percent-encoded & case-variant Windows paths to the same project key
+ const pA1=extractProjectFromSummary({workspaces:[{workspaceFolderAbsoluteUri:'file:///D:/Work/alpha-app'}]});
+ const pA2=extractProjectFromSummary({trajectoryMetadata:{workspaceUris:['file:///d%3A/work/alpha-app/']}});
+ const pDup=extractProjectFromSummary({workspaces:[{workspaceFolderAbsoluteUri:'file:///D:/Personal/alpha-app'}]});
+ const pB=extractProjectFromSummary({workspaces:[{workspaceFolderAbsoluteUri:'file:///Users/dev/beta-service'}]});
+ assert.ok(pA1&&pA2&&pDup&&pB);
+ assert.equal(pA1.key,pA2.key);
+ assert.notEqual(pA1.key,pDup.key);
+ assert.equal(pA1.name,'alpha-app');
+ assert.equal(pA1.parent,'Work');
+ assert.equal(pDup.parent,'Personal');
+
+ // Subagent inherits root conversation workspace when its own workspaces are omitted
+ const map={[id]:{workspaces:[{workspaceFolderAbsoluteUri:'file:///D:/Work/alpha-app'}]},[other]:{trajectoryMetadata:{rootConversationId:id}}};
+ assert.equal(extractProjectFromSummary(map[other],map)?.key,pA1.key);
+
+ // Proto decoder extracts field 9 workspaces & field 17 trajectoryMetadata
+ const encodeVarint=n=>{const out=[];let v=BigInt(n);while(v>=0x80n){out.push(Number((v&0x7fn)|0x80n));v>>=7n;}out.push(Number(v));return Buffer.from(out);};
+ const encodeBytes=(field,buf)=>Buffer.concat([encodeVarint((field<<3)|2),encodeVarint(buf.length),buf]);
+ const encodeUint=(field,val)=>Buffer.concat([encodeVarint((field<<3)|0),encodeVarint(val)]);
+ const wsMsg=encodeBytes(1,Buffer.from('file:///D:/Work/alpha-app'));
+ const metaMsg=Buffer.concat([encodeBytes(6,Buffer.from(id)),encodeBytes(7,Buffer.from('file:///D:/Work/alpha-app'))]);
+ const sumMsg=Buffer.concat([encodeBytes(1,Buffer.from('Chat')),encodeUint(2,5),encodeBytes(9,wsMsg),encodeBytes(17,metaMsg)]);
+ const protoEntry=encodeBytes(1,Buffer.concat([encodeBytes(1,Buffer.from(id)),encodeBytes(2,sumMsg)]));
+ const decoded=parseSummariesProto(protoEntry);
+ assert.equal(decoded[id].workspaces[0].workspaceFolderAbsoluteUri,'file:///D:/Work/alpha-app');
+ assert.equal(decoded[id].trajectoryMetadata.rootConversationId,id);
+
+ // Ledger stores only hashed key + folder/parent name (never full local path) and aggregates by project & day
+ const ledger=await fixture(t);
+ const third='33333333-3333-3333-3333-333333333333';
+ await ledger.ingest(account,id,raw({model:'Gemini 4 Neon',start:'2026-10-11T02:00:00Z',usage:{responseId:'p1',inputTokens:'500',cacheReadTokens:'1500',cacheWriteTokens:'0',outputTokens:'200'}}),pA1);
+ await ledger.ingest(account,other,raw({model:'Gemini 4 Neon',start:'2026-10-01T02:00:00Z',usage:{responseId:'p2',inputTokens:'300',cacheReadTokens:'700',cacheWriteTokens:'0',outputTokens:'100'}}),pDup);
+ // Ingest third without project first, then fast-backfill via setProject without re-ingesting trajectory
+ await ledger.ingest(account,third,raw({model:'Claude Sonnet 5.5',start:'2026-10-11T04:00:00Z',usage:{responseId:'p3',inputTokens:'100',cacheReadTokens:'400',cacheWriteTokens:'0',outputTokens:'50'}}));
+ await ledger.setProject(account,third,pB);
+ const rawFile=await readFile(ledger.file(account,id),'utf8');
+ assert.equal(rawFile.includes('D:/Work'),false);
+ assert.equal(rawFile.includes('file://'),false);
+
+ const sumOut=await ledger.summary(account,Date.parse('2026-10-11T08:00:00Z'));
+ assert.equal(sumOut.projects.length,3);
+ assert.equal(sumOut.projects[0].key,pA1.key);
+ assert.equal(sumOut.projects[0].displayName,'Work/alpha-app');
+ assert.equal(sumOut.projects[0].todayTokens,2200);
+ assert.equal(sumOut.projects[0].conversations,1);
+ const dupOut=sumOut.projects.find(p=>p.key===pDup.key);
+ assert.equal(dupOut.displayName,'Personal/alpha-app');
+ assert.equal(dupOut.todayTokens,0);
+ assert.equal(dupOut.monthTokens,1100);
+ const bOut=sumOut.projects.find(p=>p.key===pB.key);
+ assert.equal(bOut.name,'beta-service');
+ assert.equal(bOut.displayName,undefined);
+ assert.equal(bOut.todayTokens,550);
+ // Day buckets preserve per-project + per-model breakdown
+ const oct11=sumOut.days.find(d=>d.date==='2026-10-11');
+ assert.equal(oct11.projects[pA1.key].total,2200);
+ assert.equal(oct11.projects[pB.key].models['Claude Sonnet 5.5'].total,550);
+
+ // Unassigned conversations group cleanly under UNASSIGNED_PROJECT_KEY
+ const fourth='44444444-4444-4444-4444-444444444444';
+ await ledger.ingest(account,fourth,raw({model:'Gemini 4 Neon',start:'2026-10-11T05:00:00Z',usage:{responseId:'p4',inputTokens:'10',cacheReadTokens:'0',cacheWriteTokens:'0',outputTokens:'10'}}));
+ const sumWithUnassigned=await ledger.summary(account,Date.parse('2026-10-11T08:00:00Z'));
+ const unassigned=sumWithUnassigned.projects.find(p=>p.key===UNASSIGNED_PROJECT_KEY);
+ assert.equal(unassigned.unassigned,true);
+ assert.equal(unassigned.total,20);
 });

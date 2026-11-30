@@ -3,6 +3,7 @@ import { AntigravityClient } from './client.mjs';
 import { quotaMetrics, trajectoryMetrics } from './metrics.mjs';
 import { RATE_VERSION } from './rate-quality.mjs';
 import { SessionHistory, usableMetrics, shouldKeepSaved } from './history.mjs';
+import { extractProjectFromSummary } from './usage.mjs';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SETTLED_RUN = /IDLE|DONE|COMPLETED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR/i;
@@ -25,9 +26,15 @@ export class MetricsStore {
   serverPid = null;
   summaries = [];
   summariesAt = 0;
+  conversationProjects = new Map();
   sessions = new Map();
   persistenceError = null;
   epoch = 0;
+
+  projectForConversation(id) {
+    if (typeof id !== 'string') return null;
+    return this.conversationProjects.get(id.toLowerCase()) || null;
+  }
 
   async cachedSession(id) {
     if (!GUID.test(id) || !this.identity) return null;
@@ -50,7 +57,7 @@ export class MetricsStore {
       if (epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
       const email = user.userStatus?.email;
       const identity = email ? createHash('sha256').update(email).digest('hex') : null;
-      if (identity !== this.identity) { this.client.resetTrajectories?.(); this.quota = null; this.quotaAt = 0; this.sessions.clear(); this.summaries = []; this.summariesAt = 0; }
+      if (identity !== this.identity) { this.client.resetTrajectories?.(); this.quota = null; this.quotaAt = 0; this.sessions.clear(); this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); }
       this.identity = identity;
       const response = await this.client.call('RetrieveUserQuotaSummary');
       if (epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
@@ -65,9 +72,14 @@ export class MetricsStore {
     const scope = this.identity, epoch = this.epoch;
     const response = await this.client.call('GetAllCascadeTrajectories');
     if (scope !== this.identity || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
-    this.summaries = Object.entries(response.trajectorySummaries || {}).map(([id, value]) => ({
-      id, title: value.summary || '未命名会话', modifiedAt: value.lastModifiedTime, status: value.status,stepCount:value.stepCount,lastUserInputStepIndex:value.lastUserInputStepIndex,
-    })).sort((a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt));
+    const rawMap = response.trajectorySummaries || {};
+    this.summaries = Object.entries(rawMap).map(([id, value]) => {
+      const project = extractProjectFromSummary(value, rawMap);
+      if (project) this.conversationProjects.set(id.toLowerCase(), project);
+      return {
+        id, title: value.summary || '未命名会话', modifiedAt: value.lastModifiedTime, status: value.status, stepCount: value.stepCount, lastUserInputStepIndex: value.lastUserInputStepIndex, project,
+      };
+    }).sort((a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt));
     this.summariesAt = Date.now();
     return this.summaries;
   }
@@ -127,7 +139,7 @@ export class MetricsStore {
       }
       const raw = await this.client.trajectory(id,{force,signal});
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
-      if(this.onTrajectory&&scope){try{await this.onTrajectory(scope,id,raw);if(current())this.usagePersistenceError=false;}catch{if(current())this.usagePersistenceError=true;}}
+      if(this.onTrajectory&&scope){try{const proj=this.projectForConversation(id)||extractProjectFromSummary(this.client?.reader?.summaries?.[id],this.client?.reader?.summaries);await this.onTrajectory(scope,id,raw,proj);if(current())this.usagePersistenceError=false;}catch{if(current())this.usagePersistenceError=true;}}
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
       const fresh = trajectoryMetrics(raw);
       if (shouldKeepSaved(entry.data,fresh)) {
@@ -158,7 +170,7 @@ export class MetricsStore {
     try {
       const server = await this.client.discover();
       if (server.pid !== this.serverPid) {
-        this.epoch++; this.quota = null; this.quotaAt = 0; this.sessions.clear(); this.identity = null; this.summaries = []; this.summariesAt = 0; this.serverPid = server.pid;
+        this.epoch++; this.quota = null; this.quotaAt = 0; this.sessions.clear(); this.identity = null; this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); this.serverPid = server.pid;
       }
       try { await this.refreshQuota(force); }
       catch (e) { connection = this.quota ? 'stale' : 'offline'; error = e.message; }

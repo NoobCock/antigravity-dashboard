@@ -29,7 +29,7 @@ let onUpdateShutdown=null;
 const updater=new DashboardUpdater({
   onUpdated:()=>{if(typeof onUpdateShutdown==='function'){const t=setTimeout(()=>{void onUpdateShutdown();},1500);t.unref?.();}},
 });
-store.onTrajectory=(scope,id,raw)=>usage.ingest(scope,id,raw);
+store.onTrajectory=(scope,id,raw,project)=>usage.ingest(scope,id,raw,project);
 const preferences=new PreferencesStore();
 const ownership=process.env.ANTIGRAVITY_SIDECAR_WEB_PORT?new SidecarOwner(platformPaths().data):null;
 const metrics = async (input, { signal = null } = {}) => {

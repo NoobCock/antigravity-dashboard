@@ -56,6 +56,78 @@ function decodeTimestamp(buf) {
   return iso.slice(0, 19) + '.' + String(nanos).padStart(9, '0').replace(/0+$/, '') + 'Z';
 }
 
+function decodeRepo(buf) {
+  let pos = 0;
+  const out = {};
+  while (pos < buf.length) {
+    const [tag, next] = readVarint(buf, pos);
+    pos = next;
+    const field = Number(tag >> 3n), wire = Number(tag & 7n);
+    if (wire === 2) {
+      const [len, after] = readVarint(buf, pos);
+      const end = after + Number(len);
+      const slice = buf.subarray(after, end);
+      pos = end;
+      if (field === 1) out.computedName = slice.toString('utf8');
+      else if (field === 2) out.gitOriginUrl = slice.toString('utf8');
+    } else {
+      pos = skipField(buf, pos, wire);
+    }
+  }
+  return out;
+}
+
+function decodeWorkspace(buf) {
+  let pos = 0;
+  const out = {};
+  while (pos < buf.length) {
+    const [tag, next] = readVarint(buf, pos);
+    pos = next;
+    const field = Number(tag >> 3n), wire = Number(tag & 7n);
+    if (wire === 2) {
+      const [len, after] = readVarint(buf, pos);
+      const end = after + Number(len);
+      const slice = buf.subarray(after, end);
+      pos = end;
+      if (field === 1) out.workspaceFolderAbsoluteUri = slice.toString('utf8');
+      else if (field === 2) out.gitRootAbsoluteUri = slice.toString('utf8');
+      else if (field === 3 && slice.length > 0) out.repository = decodeRepo(slice);
+      else if (field === 4) out.branchName = slice.toString('utf8');
+    } else {
+      pos = skipField(buf, pos, wire);
+    }
+  }
+  return out;
+}
+
+function decodeTrajectoryMeta(buf) {
+  let pos = 0;
+  const out = {};
+  while (pos < buf.length) {
+    const [tag, next] = readVarint(buf, pos);
+    pos = next;
+    const field = Number(tag >> 3n), wire = Number(tag & 7n);
+    if (wire === 2) {
+      const [len, after] = readVarint(buf, pos);
+      const end = after + Number(len);
+      const slice = buf.subarray(after, end);
+      pos = end;
+      if (field === 1) {
+        out.workspaces ||= [];
+        out.workspaces.push(decodeWorkspace(slice));
+      } else if (field === 5) out.parentConversationId = slice.toString('utf8');
+      else if (field === 6) out.rootConversationId = slice.toString('utf8');
+      else if (field === 7) {
+        out.workspaceUris ||= [];
+        out.workspaceUris.push(slice.toString('utf8'));
+      }
+    } else {
+      pos = skipField(buf, pos, wire);
+    }
+  }
+  return out;
+}
+
 function decodeSummary(buf) {
   let pos = 0;
   const out = { stepCount: 0, status: 'CASCADE_RUN_STATUS_IDLE' };
@@ -82,6 +154,12 @@ function decodeSummary(buf) {
         const ts = decodeTimestamp(slice);
         if (ts) out.lastModifiedTime = ts;
       } else if (field === 4) out.trajectoryId = slice.toString('utf8');
+      else if (field === 9) {
+        out.workspaces ||= [];
+        out.workspaces.push(decodeWorkspace(slice));
+      } else if (field === 17) {
+        out.trajectoryMetadata = decodeTrajectoryMeta(slice);
+      }
     } else {
       pos = skipField(buf, pos, wire);
     }

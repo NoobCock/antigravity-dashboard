@@ -25,7 +25,71 @@ const sameRecords=(a,b)=>{
   return true;
 };
 const keys=['uncached','cacheRead','cacheWrite','output'];
+const PROJECT_KEY=/^[a-f0-9]{16}$/;
+export const UNASSIGNED_PROJECT_KEY='__unassigned__';
 const cleanModel=value=>String(value||'Unknown').replace(/[\x00-\x1f\x7f]/g,'').slice(0,120);
+const cleanLabel=(value,max=80)=>String(value||'').replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,max);
+export function normalizeProject(input){
+  if(!input||typeof input!=='object')return null;
+  const key=typeof input.key==='string'?input.key.trim().toLowerCase():'';
+  const name=cleanLabel(input.name,80);
+  if(!PROJECT_KEY.test(key)||!name)return null;
+  const parent=cleanLabel(input.parent,60);
+  return parent?{key,name,parent}:{key,name};
+}
+function projectFromUri(rawUri){
+  if(typeof rawUri!=='string'||!rawUri.trim())return null;
+  let str=rawUri.trim();
+  try{str=decodeURIComponent(str);}catch{}
+  const unc=str.startsWith('file://')&&!str.startsWith('file:///');
+  if(str.startsWith('file://'))str=str.slice(7);
+  str=str.replace(/\\/g,'/');
+  if(!unc)str=str.replace(/^\/+([a-zA-Z]:\/)/,'$1');
+  str=str.replace(/\/+$/,'');
+  if(!str)return null;
+  const normalized=(unc?'//':'')+str.replace(/^([a-zA-Z]):/,(_,d)=>d.toLowerCase()+':');
+  const parts=normalized.split('/').filter(Boolean);
+  if(!parts.length)return null;
+  const name=cleanLabel(parts.at(-1),80);
+  if(!name||/^[a-z]:$/i.test(name))return null;
+  const parentRaw=parts.length>=2?parts.at(-2):'';
+  const parent=parentRaw&&!/^[a-z]:$/i.test(parentRaw)?cleanLabel(parentRaw,60):'';
+  const key=hashIdentity('project:'+normalized.toLowerCase()).slice(0,16);
+  return parent?{key,name,parent}:{key,name};
+}
+export function extractProjectFromSummary(summary,summaryMap=null,visited=new Set()){
+  if(!summary||typeof summary!=='object')return null;
+  const wsList=[...(Array.isArray(summary.workspaces)?summary.workspaces:[]),...(Array.isArray(summary.trajectoryMetadata?.workspaces)?summary.trajectoryMetadata.workspaces:[])];
+  for(const ws of wsList){
+    const proj=projectFromUri(ws?.workspaceFolderAbsoluteUri||ws?.gitRootAbsoluteUri);
+    if(proj)return proj;
+  }
+  const uris=Array.isArray(summary.trajectoryMetadata?.workspaceUris)?summary.trajectoryMetadata.workspaceUris:[];
+  for(const uri of uris){
+    const proj=projectFromUri(uri);
+    if(proj)return proj;
+  }
+  for(const ws of wsList){
+    const computed=cleanLabel(ws?.repository?.computedName,120);
+    if(computed){
+      const name=cleanLabel(computed.split('/').pop(),80);
+      if(name)return {key:hashIdentity('repo:'+computed.toLowerCase()).slice(0,16),name};
+    }
+  }
+  if(summaryMap&&typeof summaryMap==='object'){
+    for(const refId of [summary.trajectoryMetadata?.rootConversationId,summary.trajectoryMetadata?.parentConversationId]){
+      if(typeof refId!=='string'||!refId||visited.has(refId))continue;
+      const target=summaryMap instanceof Map?summaryMap.get(refId):summaryMap[refId];
+      if(!target)continue;
+      visited.add(refId);
+      const inherited=extractProjectFromSummary(target,summaryMap,visited);
+      if(inherited)return inherited;
+    }
+  }
+  return null;
+}
+const validProject=p=>p===undefined||p===null||(typeof p==='object'&&PROJECT_KEY.test(p.key)&&typeof p.name==='string'&&p.name.length>0&&p.name.length<=80&&(p.parent===undefined||(typeof p.parent==='string'&&p.parent.length<=60)));
+const sameProject=(a,b)=>(a?.key||null)===(b?.key||null)&&(a?.name||null)===(b?.name||null)&&(a?.parent||null)===(b?.parent||null);
 const stamp=value=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=946684800000?value:typeof value==='string'&&/^20\d\d-\d\d-\d\dT/.test(value)&&Number.isFinite(Date.parse(value))?Date.parse(value):null;
 const sum=r=>keys.reduce((n,k)=>n+(r[k]??0),0);
 const roundUsd=n=>Number((Number.isFinite(n)?n:0).toFixed(4));
@@ -68,7 +132,7 @@ const validRow=r=>r&&HASH.test(r.id)&&typeof r.model==='string'&&r.model.length<
   (r.at===null||Number.isSafeInteger(r.at)&&r.at>=0)&&keys.every(k=>r[k]===null||Number.isSafeInteger(r[k])&&r[k]>=0);
 export class UsageLedger{
   constructor(directory=join(platformPaths().data,'usage-v1'),{timeZone='Asia/Shanghai',source='desktop-local'}={}){this.directory=directory;this.timeZone=timeZone;this.source=source;}
-  queue=Promise.resolve();revision=0;cache=null;recordsCache=null;fileCache=new Map();ingestMarks=new Map();
+  queue=Promise.resolve();revision=0;cache=null;recordsCache=null;fileCache=new Map();ingestMarks=new Map();projectMarks=new Map();
   file(scope,id){if(!HASH.test(scope)||!GUID.test(id))throw Error('Invalid usage scope');return join(this.directory,scope,hash(id.toLowerCase())+'.json');}
   async hasSynced(scope,id,modifiedAt){
     if(!scope||!HASH.test(scope)||!GUID.test(id))return false;
@@ -78,26 +142,55 @@ export class UsageLedger{
       return info.size>2&&info.mtimeMs>=modMs;
     }catch{return false;}
   }
-  ingest(scope,id,raw){
+  setProject(scope,id,project){
+    const normProj=normalizeProject(project);
+    if(!scope||!normProj||!HASH.test(scope)||!GUID.test(id))return Promise.resolve();
+    const markKey=`${scope}:${id.toLowerCase()}`,projMark=`${normProj.key}:${normProj.name}:${normProj.parent||''}`;
+    if(this.projectMarks.get(markKey)===projMark)return Promise.resolve();
+    const file=this.file(scope,id);
+    const pending=this.queue.catch(()=>{}).then(async()=>{
+      let previous;try{previous=JSON.parse(await readFile(file,'utf8'));}catch(e){if(e.code==='ENOENT')return;throw Error('Usage ledger cannot be read');}
+      if(!previous||previous.schema!==1||previous.account!==scope||!Array.isArray(previous.records)||!previous.records.every(validRow)||!validProject(previous.project))return;
+      if(sameProject(previous.project,normProj)){this.projectMarks.set(markKey,projMark);return;}
+      const payload={schema:1,account:scope,project:normProj,records:previous.records};
+      const temp=file+'.'+randomUUID()+'.tmp';
+      try{await writeFile(temp,JSON.stringify(payload),{mode:0o600});await rename(temp,file);}
+      catch(e){await unlink(temp).catch(()=>{});throw e;}
+      try{const info=await stat(file);this.fileCache.set(file,{mtimeMs:info.mtimeMs,ctimeMs:info.ctimeMs,size:info.size,records:previous.records,project:normProj});}catch{this.fileCache.delete(file);}
+      this.projectMarks.set(markKey,projMark);
+      this.revision++;this.cache=null;this.recordsCache=null;
+    });this.queue=pending;return pending;
+  }
+  ingest(scope,id,raw,project=null){
     if(!scope)return Promise.resolve();
-    const rows=usageRecords(raw,id),file=this.file(scope,id);
+    const rows=usageRecords(raw,id),file=this.file(scope,id),normProj=normalizeProject(project);
     const markKey=`${scope}:${id.toLowerCase()}`;
     let totalSum=0,atSum=0,undated=0,partialCount=0;
     for(const r of rows){totalSum+=sum(r);if(r.at===null)undated++;else atSum+=r.at;if(r.partial)partialCount++;}
+    const projSig=normProj?`${normProj.key}:${normProj.name}:${normProj.parent||''}`:'';
     const mark=`${rows.length}:${rows[0]?.id||''}:${rows.at(-1)?.id||''}:${totalSum}:${atSum}:${undated}:${partialCount}`;
-    if(this.ingestMarks.get(markKey)===mark)return Promise.resolve();
+    const prevMark=this.ingestMarks.get(markKey);
+    if(prevMark&&prevMark.mark===mark&&(!projSig||prevMark.projSig===projSig))return Promise.resolve();
     const pending=this.queue.catch(()=>{}).then(async()=>{
       let previous;try{previous=JSON.parse(await readFile(file,'utf8'));}catch(e){if(e.code!=='ENOENT')throw Error('Usage ledger cannot be read');}
-      if(previous&&(previous.schema!==1||previous.account!==scope||!Array.isArray(previous.records)||!previous.records.every(validRow)))throw Error('Invalid usage ledger');
+      if(previous&&(previous.schema!==1||previous.account!==scope||!Array.isArray(previous.records)||!previous.records.every(validRow)||!validProject(previous.project)))throw Error('Invalid usage ledger');
       const merged=new Map((previous?.records||[]).map(r=>[r.id,r]));
       for(const row of rows){const old=merged.get(row.id),record={...row,at:row.at??old?.at??null,timeBasis:row.at===null&&old?.at!==null&&old?.at!==undefined?old.timeBasis:row.timeBasis};for(const key of keys)record[key]=row[key]??old?.[key]??null;merged.set(row.id,record);}
       const records=[...merged.values()].sort((a,b)=>a.id.localeCompare(b.id));
-      if(previous&&sameRecords(previous.records,records)){this.ingestMarks.set(markKey,mark);return;}
+      const mergedProject=normProj??normalizeProject(previous?.project)??null;
+      const mergedProjSig=mergedProject?`${mergedProject.key}:${mergedProject.name}:${mergedProject.parent||''}`:'';
+      if(previous&&sameRecords(previous.records,records)&&sameProject(previous.project,mergedProject)){
+        this.ingestMarks.set(markKey,{mark,projSig:mergedProjSig});
+        if(mergedProjSig)this.projectMarks.set(markKey,mergedProjSig);
+        return;
+      }
       await mkdir(join(this.directory,scope),{recursive:true});const temp=file+'.'+randomUUID()+'.tmp';
-      try{await writeFile(temp,JSON.stringify({schema:1,account:scope,records}),{mode:0o600});await rename(temp,file);}
+      const payload=mergedProject?{schema:1,account:scope,project:mergedProject,records}:{schema:1,account:scope,records};
+      try{await writeFile(temp,JSON.stringify(payload),{mode:0o600});await rename(temp,file);}
       catch(e){await unlink(temp).catch(()=>{});throw e;}
-      try{const info=await stat(file);this.fileCache.set(file,{mtimeMs:info.mtimeMs,ctimeMs:info.ctimeMs,size:info.size,records});}catch{this.fileCache.delete(file);}
-      this.ingestMarks.set(markKey,mark);
+      try{const info=await stat(file);this.fileCache.set(file,{mtimeMs:info.mtimeMs,ctimeMs:info.ctimeMs,size:info.size,records,project:mergedProject});}catch{this.fileCache.delete(file);}
+      this.ingestMarks.set(markKey,{mark,projSig:mergedProjSig});
+      if(mergedProjSig)this.projectMarks.set(markKey,mergedProjSig);
       this.revision++;this.cache=null;this.recordsCache=null;
     });this.queue=pending;return pending;
   }
@@ -115,23 +208,28 @@ export class UsageLedger{
     for(let i=0;i<validNames.length;i+=32){
       const batch=validNames.slice(i,i+32);
       const loaded=await Promise.all(batch.map(async name=>{
-        const full=join(scopeDir,name);
+        const full=join(scopeDir,name),convHash=name.slice(0,16);
         try{
           const info=await stat(full);
           const cached=this.fileCache.get(full);
-          if(cached&&cached.mtimeMs===info.mtimeMs&&cached.ctimeMs===info.ctimeMs&&cached.size===info.size)return cached.records;
+          if(cached&&cached.mtimeMs===info.mtimeMs&&cached.ctimeMs===info.ctimeMs&&cached.size===info.size)return {records:cached.records,project:cached.project||null,convHash};
           if(info.size>16*1024*1024)throw Error('Ledger too large');
           const text=await readFile(full,'utf8');if(text.length>16*1024*1024)throw Error('Ledger too large');
-          const record=JSON.parse(text);if(record.schema!==1||record.account!==scope||!Array.isArray(record.records)||!record.records.every(validRow))throw Error('Invalid ledger');
-          this.fileCache.set(full,{mtimeMs:info.mtimeMs,ctimeMs:info.ctimeMs,size:info.size,records:record.records});
-          return record.records;
+          const record=JSON.parse(text);if(record.schema!==1||record.account!==scope||!Array.isArray(record.records)||!record.records.every(validRow)||!validProject(record.project))throw Error('Invalid ledger');
+          const project=normalizeProject(record.project);
+          this.fileCache.set(full,{mtimeMs:info.mtimeMs,ctimeMs:info.ctimeMs,size:info.size,records:record.records,project});
+          return {records:record.records,project,convHash};
         }catch{this.fileCache.delete(full);return null;}
       }));
       parsedFiles.push(...loaded);
     }
-    for(const list of parsedFiles){
-      if(!list){unreadable++;continue;}
-      for(const r of list){const previous=seen.get(r.id);if(!previous||sum(r)>sum(previous))seen.set(r.id,r);}
+    for(const entry of parsedFiles){
+      if(!entry){unreadable++;continue;}
+      for(const r of entry.records){
+        const previous=seen.get(r.id);
+        const better=!previous||sum(r)>sum(previous)||(sum(r)===sum(previous)&&!previous.project&&Boolean(entry.project));
+        if(better)seen.set(r.id,{...r,project:entry.project,convHash:entry.convHash});
+      }
     }
     const value={records:[...seen.values()],unreadableFiles:unreadable};
     this.recordsCache={scope,revision:this.revision,value};return value;
@@ -139,34 +237,88 @@ export class UsageLedger{
   async summary(scope,now=Date.now(),{pricingOptions=null,pricingKey=''}={}){
     await this.queue.catch(()=>{});
     if(!scope||!HASH.test(scope))return null;
-    const today=dateKey(now,this.timeZone),cacheKey=`${scope}:${today}:${pricingKey}`;
+    const today=dateKey(now,this.timeZone),wStart=weekStart(today),mPrefix=today.slice(0,7),cacheKey=`${scope}:${today}:${pricingKey}`;
     if(this.cache?.key===cacheKey&&this.cache.revision===this.revision)return this.cache.value;
     const loaded=await this.records(scope);if(!loaded)return null;
-    const daily=new Map(),models=new Set();let unknownTokens=0,unknownCostUsd=0,unknownRequests=0,partialRequests=0;
+    const daily=new Map(),models=new Set(),projMap=new Map();let unknownTokens=0,unknownCostUsd=0,unknownRequests=0,partialRequests=0;
+    const addCounts=(target,r,tok,cost)=>{for(const key of keys)target[key]+=r[key]??0;target.total+=tok;target.requests++;target.costUsd+=cost;};
+    const newBucket=()=>({uncached:0,cacheRead:0,cacheWrite:0,output:0,total:0,requests:0,costUsd:0});
     for(const r of loaded.records){
       models.add(r.model);if(r.partial)partialRequests++;
+      const tok=sum(r);
       const pricing=resolveModelPricing(r.model,r.at??now,pricingOptions);
       const cost=pricing?tokenCostUsd(r,pricing):0;
-      if(r.at===null){unknownTokens+=sum(r);unknownCostUsd+=cost;unknownRequests++;continue;}
-      const date=dateKey(r.at,this.timeZone);if(!daily.has(date))daily.set(date,{date,models:{}});
-      const day=daily.get(date);day.models[r.model]||={uncached:0,cacheRead:0,cacheWrite:0,output:0,total:0,requests:0,costUsd:0};
-      const bucket=day.models[r.model];for(const key of keys)bucket[key]+=r[key]??0;bucket.total+=sum(r);bucket.requests++;bucket.costUsd+=cost;
+      const pKey=r.project?.key||UNASSIGNED_PROJECT_KEY;
+      let pEntry=projMap.get(pKey);
+      if(!pEntry){
+        pEntry={key:pKey,name:r.project?.name||null,parent:r.project?.parent||null,unassigned:pKey===UNASSIGNED_PROJECT_KEY,
+          ...newBucket(),todayTokens:0,todayCostUsd:0,weekTokens:0,weekCostUsd:0,monthTokens:0,monthCostUsd:0,
+          firstDate:null,lastDate:null,convs:new Set(),models:{}};
+        projMap.set(pKey,pEntry);
+      }else if(!pEntry.name&&r.project?.name){
+        pEntry.name=r.project.name;pEntry.parent=r.project.parent||null;
+      }
+      if(r.convHash)pEntry.convs.add(r.convHash);
+      addCounts(pEntry,r,tok,cost);
+      pEntry.models[r.model]||=newBucket();
+      addCounts(pEntry.models[r.model],r,tok,cost);
+      if(r.at===null){unknownTokens+=tok;unknownCostUsd+=cost;unknownRequests++;continue;}
+      const date=dateKey(r.at,this.timeZone);
+      if(!pEntry.firstDate||date<pEntry.firstDate)pEntry.firstDate=date;
+      if(!pEntry.lastDate||date>pEntry.lastDate)pEntry.lastDate=date;
+      if(date===today){pEntry.todayTokens+=tok;pEntry.todayCostUsd+=cost;}
+      if(date>=wStart&&date<=today){pEntry.weekTokens+=tok;pEntry.weekCostUsd+=cost;}
+      if(date.slice(0,7)===mPrefix&&date<=today){pEntry.monthTokens+=tok;pEntry.monthCostUsd+=cost;}
+      if(!daily.has(date))daily.set(date,{date,models:{},projects:{}});
+      const day=daily.get(date);
+      day.models[r.model]||=newBucket();
+      addCounts(day.models[r.model],r,tok,cost);
+      day.projects[pKey]||={...newBucket(),models:{}};
+      const dp=day.projects[pKey];
+      addCounts(dp,r,tok,cost);
+      dp.models[r.model]||=newBucket();
+      addCounts(dp.models[r.model],r,tok,cost);
     }
     const days=[...daily.values()].sort((a,b)=>a.date.localeCompare(b.date));
-    for(const day of days)for(const bucket of Object.values(day.models))bucket.costUsd=roundUsd(bucket.costUsd);
+    for(const day of days){
+      for(const bucket of Object.values(day.models))bucket.costUsd=roundUsd(bucket.costUsd);
+      for(const dp of Object.values(day.projects)){
+        dp.costUsd=roundUsd(dp.costUsd);
+        for(const mb of Object.values(dp.models))mb.costUsd=roundUsd(mb.costUsd);
+      }
+    }
+    const nameCounts=new Map();
+    for(const p of projMap.values()){
+      if(p.unassigned||!p.name)continue;
+      const low=p.name.toLowerCase();
+      nameCounts.set(low,(nameCounts.get(low)||0)+1);
+    }
+    const projects=[...projMap.values()].map(p=>{
+      const modelsOut={};
+      for(const [m,b]of Object.entries(p.models))modelsOut[m]={...b,costUsd:roundUsd(b.costUsd)};
+      const dup=!p.unassigned&&p.name&&(nameCounts.get(p.name.toLowerCase())||0)>1&&p.parent;
+      const item={
+        key:p.key,name:p.name,...(dup?{displayName:`${p.parent}/${p.name}`}:{}),...(p.unassigned?{unassigned:true}:{}),
+        conversations:p.convs.size,requests:p.requests,total:p.total,uncached:p.uncached,cacheRead:p.cacheRead,cacheWrite:p.cacheWrite,output:p.output,
+        costUsd:roundUsd(p.costUsd),todayTokens:p.todayTokens,todayCostUsd:roundUsd(p.todayCostUsd),
+        weekTokens:p.weekTokens,weekCostUsd:roundUsd(p.weekCostUsd),monthTokens:p.monthTokens,monthCostUsd:roundUsd(p.monthCostUsd),
+        firstDate:p.firstDate,lastDate:p.lastDate,models:modelsOut,
+      };
+      return item;
+    }).sort((a,b)=>b.total-a.total||b.requests-a.requests||(a.name||'').localeCompare(b.name||''));
     const total=day=>Object.values(day.models).reduce((n,r)=>n+r.total,0);
     const dayCost=day=>Object.values(day.models).reduce((n,r)=>n+(r.costUsd||0),0);
     const sortedModels=[...models].sort();
     const modelAliases=Object.fromEntries(sortedModels.map(m=>[m,canonicalModelName(m,pricingOptions)]));
     const modelTiers=Object.fromEntries(sortedModels.map(m=>[m,modelEffortTier(m)]));
-    const value={accountKey:scope,timeZone:this.timeZone,today,days,models:sortedModels,modelAliases,modelTiers,
+    const value={accountKey:scope,timeZone:this.timeZone,today,days,projects,models:sortedModels,modelAliases,modelTiers,
       todayTokens:days.filter(d=>d.date===today).reduce((n,d)=>n+total(d),0),
-      weekTokens:days.filter(d=>d.date>=weekStart(today)&&d.date<=today).reduce((n,d)=>n+total(d),0),
-      monthTokens:days.filter(d=>d.date.slice(0,7)===today.slice(0,7)&&d.date<=today).reduce((n,d)=>n+total(d),0),
+      weekTokens:days.filter(d=>d.date>=wStart&&d.date<=today).reduce((n,d)=>n+total(d),0),
+      monthTokens:days.filter(d=>d.date.slice(0,7)===mPrefix&&d.date<=today).reduce((n,d)=>n+total(d),0),
       totalTokens:days.reduce((n,d)=>n+total(d),0)+unknownTokens,
       todayCostUsd:roundUsd(days.filter(d=>d.date===today).reduce((n,d)=>n+dayCost(d),0)),
-      weekCostUsd:roundUsd(days.filter(d=>d.date>=weekStart(today)&&d.date<=today).reduce((n,d)=>n+dayCost(d),0)),
-      monthCostUsd:roundUsd(days.filter(d=>d.date.slice(0,7)===today.slice(0,7)&&d.date<=today).reduce((n,d)=>n+dayCost(d),0)),
+      weekCostUsd:roundUsd(days.filter(d=>d.date>=wStart&&d.date<=today).reduce((n,d)=>n+dayCost(d),0)),
+      monthCostUsd:roundUsd(days.filter(d=>d.date.slice(0,7)===mPrefix&&d.date<=today).reduce((n,d)=>n+dayCost(d),0)),
       totalCostUsd:roundUsd(days.reduce((n,d)=>n+dayCost(d),0)+unknownCostUsd),
       unknownTokens,unknownCostUsd:roundUsd(unknownCostUsd),unknownRequests,partialRequests,unreadableFiles:loaded.unreadableFiles,
       requests:loaded.records.length,firstDate:days[0]?.date||null,updatedAt:new Date(now).toISOString(),source:this.source};
@@ -178,7 +330,7 @@ export function weekStart(date){const d=new Date(date+'T00:00:00Z');d.setUTCDate
 export class DesktopUsage{
   constructor(store,ledger=new UsageLedger()){this.store=store;this.ledger=ledger;this.fingerprints=new Map();}
   syncing=false;lastSync=0;status='waiting';missingConversations=0;scope=null;
-  async ingest(scope,id,raw){await this.ledger.ingest(scope,id,raw);}
+  async ingest(scope,id,raw,project=null){await this.ledger.ingest(scope,id,raw,project??this.store.projectForConversation?.(id)??null);}
   sync(){
     if(this.pending)return this.pending;
     const syncScope=this.store.identity,syncEpoch=this.store.epoch;
@@ -189,10 +341,15 @@ export class DesktopUsage{
       const conversations=await this.store.listConversations(true);let missing=0;
       for(const c of conversations){
         if(!current())return;
-        const key=scope+':'+c.id,mark=c.modifiedAt+':'+c.status;
+        const projKey=c.project?.key||'';
+        const key=scope+':'+c.id,mark=c.modifiedAt+':'+c.status+':'+projKey;
         if(this.fingerprints.get(key)===mark&&!/RUNNING/.test(c.status||''))continue;
-        if(!/RUNNING/.test(c.status||'')&&await this.ledger.hasSynced?.(scope,c.id,c.modifiedAt)){this.fingerprints.set(key,mark);continue;}
-        try{const raw=await this.store.client.trajectory(c.id,{summary:{stepCount:c.stepCount,lastModifiedTime:c.modifiedAt,status:c.status,lastUserInputStepIndex:c.lastUserInputStepIndex}});if(!current())return;await this.ingest(scope,c.id,raw);this.fingerprints.set(key,mark);}
+        if(!/RUNNING/.test(c.status||'')&&await this.ledger.hasSynced?.(scope,c.id,c.modifiedAt)){
+          if(c.project)await this.ledger.setProject?.(scope,c.id,c.project);
+          this.fingerprints.set(key,mark);
+          continue;
+        }
+        try{const raw=await this.store.client.trajectory(c.id,{summary:{stepCount:c.stepCount,lastModifiedTime:c.modifiedAt,status:c.status,lastUserInputStepIndex:c.lastUserInputStepIndex}});if(!current())return;await this.ingest(scope,c.id,raw,c.project||null);this.fingerprints.set(key,mark);}
         catch{missing++;}
       }
       if(current()){this.missingConversations=missing;this.status=missing?'partial':'ready';this.lastSync=Date.now();}
