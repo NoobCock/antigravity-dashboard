@@ -376,6 +376,50 @@ try{
       },
     },
   });
+  await check('Live turn activity inside speed card collapses/expands smoothly and stays scrolled to bottom',async page=>{
+    await chip(page,'speed').click();
+    await card(page,'speed').waitFor();
+    await host(page).locator('#speed-card:not([data-animating])').waitFor();
+    await host(page).locator('#work-trace-box:not([hidden])').waitFor();
+    await host(page).locator('#work-trace-panel[data-open="true"]').waitFor();
+    await page.waitForTimeout(80);
+    const traceOpenBox=await host(page).locator('#work-trace-panel').boundingBox();
+    assert.ok(traceOpenBox&&traceOpenBox.height>40,`Expected expanded Live turn activity panel height > 40, got ${traceOpenBox?.height}`);
+    const scrollOpen=await host(page).locator('#work-trace-list').evaluate(el=>({top:el.scrollTop,max:el.scrollHeight-el.clientHeight}));
+    assert.ok(scrollOpen.max>10&&Math.abs(scrollOpen.top-scrollOpen.max)<=2,`Expected Live turn activity list auto-scrolled to bottom on open: ${JSON.stringify(scrollOpen)}`);
+    await host(page).locator('#work-trace-toggle').click();
+    await page.waitForTimeout(60);
+    // Interrupt mid-collapse and re-expand cleanly
+    await host(page).locator('#work-trace-toggle').click();
+    await page.waitForTimeout(300);
+    assert.equal(await host(page).locator('#work-trace-toggle').getAttribute('aria-expanded'),'true');
+    await host(page).locator('#work-trace-toggle').click();
+    await host(page).locator('#work-trace-panel[data-open="false"]').waitFor();
+    await page.waitForTimeout(300);
+    const traceClosedBox=await host(page).locator('#work-trace-panel').boundingBox();
+    assert.ok(!traceClosedBox||traceClosedBox.height<1,`Collapsed Live turn activity panel must settle to 0 height: got ${traceClosedBox?.height}`);
+    assert.equal(await host(page).locator('#work-trace-toggle').getAttribute('aria-expanded'),'false');
+    await host(page).locator('#work-trace-toggle').click();
+    await host(page).locator('#work-trace-panel[data-open="true"]').waitFor();
+    await page.waitForTimeout(300);
+    const traceReopenBox=await host(page).locator('#work-trace-panel').boundingBox();
+    assert.ok(traceReopenBox&&traceReopenBox.height>40,`Re-expanded Live turn activity height must restore: got ${traceReopenBox?.height}`);
+    const scrollReopen=await host(page).locator('#work-trace-list').evaluate(el=>({top:el.scrollTop,max:el.scrollHeight-el.clientHeight}));
+    assert.ok(Math.abs(scrollReopen.top-scrollReopen.max)<=2,`Expected Live turn activity list auto-scrolled to bottom on re-expand: ${JSON.stringify(scrollReopen)}`);
+  },{
+    realTimers:true,
+    initialMetrics:{
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:2,steps:16,requests:2,measuredRequests:2,
+        tps:140,outputTps:140,workingTps:45,workingSeconds:20,
+        workBreakdown:{totalSeconds:20,outputTokens:900,phases:[{id:'read',count:8,seconds:10},{id:'edit',count:4,seconds:10}]},
+        recentTrace:Array.from({length:12},(_,i)=>({kind:'tool',stage:i%2?'edit':'read',tool:`step_${i+1}`,status:i===11?'running':'done',durationSec:1.2})),
+        modelSeconds:10,toolSeconds:10,ttftSeconds:2,counts:{output:900},cache:null,context:null,
+        liveTiming:{isRunning:true},liveActivity:{stage:'edit',tool:'step_12',activeToolCount:1,streamBytes:0},liveStream:null,
+      },
+    },
+  });
   await check('live anchor pill beside host Compacting/Working, clock morph with odometer counter, and trace box on click',async page=>{
     const baseAt=await page.evaluate(()=>Date.now());
     await page.evaluate(()=>{
@@ -428,13 +472,56 @@ try{
     await outside(page);await page.clock.runFor(150);
 
     await host(page).locator('#live-anchor-pill').click();
-    await card(page,'speed').waitFor();
+    await card(page,'live-work').waitFor();
+    assert.equal(await card(page,'speed').isVisible(),false,'Anchor pill must open live-work inspector, not session breakdown speed card');
     assert.equal(await host(page).locator('#live-anchor-pill').isVisible(),false);
-    await host(page).locator('#work-panel[data-open="true"]').waitFor();
+    await host(page).locator('#lw-trace-box').waitFor();
+    assert.match(await host(page).locator('#live-work-stage-txt').textContent(),/Compacting.*Retry #1.*Stream idle timeout/i);
+    assert.match(await host(page).locator('#live-work-diag').textContent(),/Stream idle timeout/i);
+    assert.ok(await host(page).locator('#lw-trace-list .trace-row').count()>=3);
+    assert.match(await host(page).locator('#lw-trace-list').textContent(),/10m0s/);
+
+    // Pinned live-work card stays open on hover-leave and closes cleanly on outside click
+    await outside(page);
+    await page.clock.runFor(200);
+    assert.equal(await card(page,'live-work').isVisible(),true,'Pinned live-work card should stay open until clicked outside or dismissed');
+    await page.mouse.click(10,700);
+    await page.clock.runFor(200);
+    assert.equal(await card(page,'live-work').isVisible(),false);
+
+    // Clicking bottom speed chip still opens session breakdown (#speed-card)
+    await chip(page,'speed').click();
+    await card(page,'speed').waitFor();
+    await host(page).locator('#speed-card:not([data-animating])').waitFor();
     await host(page).locator('#work-trace-box:not([hidden])').waitFor();
-    assert.match(await host(page).locator('#work-prev-fail').textContent(),/wsasend/i);
-    assert.ok(await host(page).locator('#work-trace-list .trace-row').count()>=3);
-    assert.match(await host(page).locator('#work-trace-list').textContent(),/10m0s/);
+    await host(page).locator('#work-trace-toggle').waitFor();
+    await host(page).locator('#work-toggle').waitFor();
+    await host(page).locator('#work-toggle').click();
+    await host(page).locator('#work-panel[data-open="true"]').waitFor();
+    await page.mouse.click(10,700);
+    await page.clock.runFor(200);
+
+    // Measure TTFT-mode chip geometry & spacing vs cache/context chips
+    const ttftGeom=await host(page).evaluate(()=>{
+      const q=s=>document.querySelector('#ag-pulse-status-bar')?.shadowRoot?.querySelector(s);
+      const spSvg=q('[data-card="speed"] svg')?.getBoundingClientRect();
+      const caSvg=q('[data-card="cache"] svg')?.getBoundingClientRect();
+      const spOdo=q('#tps-odo')?.getBoundingClientRect();
+      const spDigits=[...q('#tps-odo')?.querySelectorAll('.odo-col')||[]].filter(e=>!e.classList.contains('odo-leaving')).map(e=>e.getBoundingClientRect());
+      const spUnit=q('#speed-unit-reel')?.getBoundingClientRect();
+      const unitFontWeight=q('#speed-unit-reel')?getComputedStyle(q('#speed-unit-reel')).fontWeight:null;
+      const caTxt=q('#cache-rate')?.getBoundingClientRect();
+      return {
+        spSvg,caSvg,spOdo,lastDigit:spDigits.at(-1)||null,spUnit,unitFontWeight,caTxt,
+        svgDeltaY:spSvg&&caSvg?Math.abs((spSvg.top+spSvg.height/2)-(caSvg.top+caSvg.height/2)):null,
+        txtDeltaY:spOdo&&caTxt?Math.abs((spOdo.top+spOdo.height/2)-(caTxt.top+caTxt.height/2)):null,
+        digitUnitGap:spDigits.length&&spUnit?spUnit.left-spDigits.at(-1).right:null,
+      };
+    });
+    assert.ok(ttftGeom.svgDeltaY!==null&&ttftGeom.svgDeltaY<=1.5,`TTFT clock icon must vertically align with cache icon: delta=${ttftGeom.svgDeltaY}`);
+    assert.ok(ttftGeom.txtDeltaY!==null&&ttftGeom.txtDeltaY<=1.5,`TTFT odometer must vertically align with cache text: delta=${ttftGeom.txtDeltaY}`);
+    assert.ok(ttftGeom.digitUnitGap!==null&&ttftGeom.digitUnitGap>=-0.5&&ttftGeom.digitUnitGap<=2.5,`TTFT digit-to-unit gap must be tight: gap=${ttftGeom.digitUnitGap}`);
+    assert.equal(ttftGeom.unitFontWeight,'500','TTFT unit s must match numeric weight 500');
 
     // First token arrives -> chip smoothly morphs back to speedometer + tok/s
     metrics={
@@ -449,6 +536,36 @@ try{
     await page.clock.runFor(3500);
     assert.equal(await chip(page,'speed').getAttribute('data-mode'),'tps');
     assert.equal(await host(page).locator('#speed-unit-reel').getAttribute('data-mode'),'tps');
+    const tpsGeom=await host(page).evaluate(()=>{
+      const q=s=>document.querySelector('#ag-pulse-status-bar')?.shadowRoot?.querySelector(s);
+      const spDigits=[...q('#tps-odo')?.querySelectorAll('.odo-col')||[]].filter(e=>!e.classList.contains('odo-leaving')).map(e=>e.getBoundingClientRect());
+      const spUnit=q('#speed-unit-reel')?.getBoundingClientRect();
+      return { digitUnitGap:spDigits.length&&spUnit?spUnit.left-spDigits.at(-1).right:null, unitWidth:spUnit?.width??null };
+    });
+    assert.ok(tpsGeom.digitUnitGap!==null&&tpsGeom.digitUnitGap>=0&&tpsGeom.digitUnitGap<=4.5,`TPS number-to-unit gap must stay compact: gap=${tpsGeom.digitUnitGap}`);
+
+    // Overflowing Live turn activity auto-scrolls to bottom on open and on new trace rows
+    metrics={
+      ...metrics,
+      speed:{
+        ...metrics.speed,
+        liveTiming:{isRunning:true,activeModelStartedAt:null,activeToolStartedAt:new Date(baseAt-2000).toISOString(),waitingFirstToken:false,firstTokenWaitStartedAt:null,waitingRequestKey:null},
+        liveActivity:{stage:'cmd',tool:'run_command',startedAt:new Date(baseAt-2000).toISOString(),turnStartedAt:new Date(baseAt-60000).toISOString(),turnRequests:5,turnToolCount:14,retryAttempts:0,activeToolCount:1,streamBytes:0},
+        recentTrace:Array.from({length:14},(_,i)=>({kind:'tool',stage:'cmd',tool:`run_command`,status:i===13?'running':'done',durationSec:i+1,startedAt:i===13?new Date(baseAt-2000).toISOString():undefined})),
+      },
+    };
+    await page.clock.runFor(3500);
+    await host(page).locator('#live-anchor-pill').click();
+    await card(page,'live-work').waitFor();
+    await page.clock.runFor(300);
+    const traceScroll1=await host(page).evaluate(()=>{
+      const tl=document.querySelector('#ag-pulse-status-bar')?.shadowRoot?.getElementById('lw-trace-list');
+      return tl?{top:tl.scrollTop,max:tl.scrollHeight-tl.clientHeight,sh:tl.scrollHeight,ch:tl.clientHeight}:null;
+    });
+    assert.ok(traceScroll1&&traceScroll1.max>0,'Trace list should overflow with 14 rows');
+    assert.ok(traceScroll1.max-traceScroll1.top<=2,`Live turn activity must auto-scroll to bottom on open: top=${traceScroll1.top}, max=${traceScroll1.max}`);
+    await page.mouse.click(10,700);
+    await page.clock.runFor(200);
   });
   await check('legacy saved session without workingSeconds never divides historical total tokens by new wait seconds',async page=>{
     const baseAt=await page.evaluate(()=>Date.now());
@@ -469,6 +586,59 @@ try{
     await card(page,'speed').waitFor();
     const hero=await host(page).locator('#speed-hero-tps').textContent();
     assert.equal(hero,'102.0',`Legacy session without workingSeconds must keep historical Avg 102.0 instead of dividing 3.55M tokens by wait seconds: got ${hero}`);
+  });
+  await check('live anchor pill detects arbitrary-text CSS shimmer wave element and anchors to exact text end',async page=>{
+    const baseAt=await page.evaluate(()=>Date.now());
+    await page.evaluate(()=>{
+      const p=document.querySelector('.project');
+      if(p){
+        const d=document.createElement('div');
+        d.id='host-shimmer-focus';
+        d.style.cssText='width:680px;margin:8px 0;font-size:13px;background-image:linear-gradient(90deg,#888,#ddd,#888);-webkit-background-clip:text;background-clip:text;color:transparent;';
+        d.textContent='Opening Lead_Ref Piano Roll and preparing batch writes';
+        p.append(d);
+      }
+    });
+    metrics={
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:2,steps:8,requests:1,measuredRequests:1,
+        tps:95,outputTps:95,workingTps:40,workingSeconds:12,
+        modelSeconds:8,toolSeconds:4,ttftSeconds:2,counts:{output:480},cache:null,context:null,
+        liveTiming:{isRunning:true,activeModelStartedAt:null,activeToolStartedAt:new Date(baseAt-3000).toISOString(),waitingFirstToken:false,firstTokenWaitStartedAt:null,waitingRequestKey:null},
+        liveActivity:{stage:'mcp',tool:'fl_write_piano_roll_notes',startedAt:new Date(baseAt-3000).toISOString(),retryAttempts:0,activeToolCount:1,streamBytes:0},
+        liveStream:null,
+      },
+    };
+    await page.clock.runFor(4200);
+    await host(page).locator('#live-anchor-pill:not([hidden])').waitFor();
+    const pillText=await host(page).locator('#live-anchor-text').textContent();
+    assert.match(pillText,/fl_write_piano_roll_notes/);
+    assert.equal(pillText.includes('Details'),false);
+    const textEnd=await page.evaluate(()=>{
+      const el=document.getElementById('host-shimmer-focus');
+      const r=document.createRange();r.selectNodeContents(el);
+      const rect=r.getBoundingClientRect();
+      return {right:rect.right,boxRight:el.getBoundingClientRect().right,y:rect.top+rect.height/2};
+    });
+    const pillBox=await host(page).locator('#live-anchor-pill').boundingBox();
+    assert.ok(pillBox.x>=textEnd.right+4&&pillBox.x<textEnd.boxRight-40,`Pill must sit right next to text end (${textEnd.right}), not full-width box edge (${textEnd.boxRight}): got x=${pillBox.x}`);
+    assert.ok(Math.abs((pillBox.y+pillBox.height/2)-textEnd.y)<14,'Pill must vertically align with shimmer text');
+    assert.equal(await host(page).locator('#live-anchor-pill').getAttribute('popover'),null,'Anchor pill must not use top-layer popover over native menus');
+
+    // Opening a native host overlay (e.g. model list / quota popup) over the pill region hides it cleanly
+    await page.evaluate(({x,y})=>{
+      const menu=document.createElement('div');
+      menu.id='host-model-menu';
+      menu.setAttribute('role','listbox');
+      menu.style.cssText=`position:fixed;left:${Math.max(0,x-20)}px;top:${Math.max(0,y-20)}px;width:280px;height:220px;z-index:100;background:#222;`;
+      document.body.append(menu);
+    },{x:pillBox.x,y:pillBox.y});
+    await page.clock.runFor(200);
+    assert.equal(await host(page).locator('#live-anchor-pill').isVisible(),false,'Anchor pill must hide beneath/when covered by native host overlays');
+    await page.evaluate(()=>document.getElementById('host-model-menu')?.remove());
+    await page.clock.runFor(200);
+    await host(page).locator('#live-anchor-pill:not([hidden])').waitFor();
   });
   await check('detachment with native browser timers has no popover exception',async page=>{
     // Same reproducer that failed on PR c8a26a4, without a mocked clock.

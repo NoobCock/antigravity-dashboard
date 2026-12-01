@@ -481,3 +481,59 @@ test('traces live /compact retries from logs, weaves settled CHECKPOINT logs, an
   assert.equal(mAfter.liveActivity.tool, 'run_command');
   assert.equal(mAfter.recentTrace[0].tool, 'run_command');
 });
+
+test('pre-viewable thinking, buffered tool payloads, and PENDING tool steps never masquerade as TTFT wait', () => {
+  const m = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    lastUserInputTime: '2026-12-01T16:00:00Z',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-01T16:00:00Z' } },
+        // 1) Gemini thinking starts near createdAt while viewableAt arrives after 42.95s, followed by 4.08s output (td=42.98s)
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: '2026-12-01T16:00:00Z', viewableAt: '2026-12-01T16:00:42.950Z', finishedGeneratingAt: '2026-12-01T16:00:47.030Z' },
+          plannerResponse: { thinkingDuration: '42.980s', thinking: 't', response: 'r' },
+        },
+        // 2) Buffered large tool payload (3202 tok) where viewableAt lagged 30s until 0.07s before finish
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: '2026-12-01T16:00:48Z', viewableAt: '2026-12-01T16:01:18Z', finishedGeneratingAt: '2026-12-01T16:01:18.070Z' },
+          plannerResponse: { toolCalls: [{}] },
+        },
+        // 3) Settled response for baseline normal TTFT (~2s)
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: '2026-12-01T16:01:19Z', viewableAt: '2026-12-01T16:01:21Z', finishedGeneratingAt: '2026-12-01T16:01:25Z' },
+          plannerResponse: { response: 'normal ok' },
+        },
+        // 4) PENDING queued tool without startedAt must be active tool, NOT waitingFirstToken
+        {
+          type: 'CORTEX_STEP_TYPE_GENERIC',
+          status: 'CORTEX_STEP_STATUS_PENDING',
+          metadata: { createdAt: '2026-12-01T16:01:25.100Z', viewableAt: '2026-12-01T16:01:25.200Z', toolCall: { name: 'read_file' } },
+        },
+      ],
+      generatorMetadata: [
+        { stepIndices: [1], chatModel: { timeToFirstToken: '42.950s', streamingDuration: '4.080s', usage: { inputTokens: '100', outputTokens: '737', thinkingOutputTokens: '361', responseOutputTokens: '376', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'g-think' } } },
+        { stepIndices: [2], chatModel: { timeToFirstToken: '30s', streamingDuration: '0.070s', usage: { inputTokens: '100', outputTokens: '3202', responseOutputTokens: '3202', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'g-buf' } } },
+        { stepIndices: [3], chatModel: { timeToFirstToken: '2s', streamingDuration: '4s', usage: { inputTokens: '100', outputTokens: '400', responseOutputTokens: '400', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'g-norm' } } },
+      ],
+    },
+  });
+  const byId = Object.fromEntries(m.workBreakdown.phases.map(p => [p.id, p]));
+  assert.ok(byId.thinking.seconds >= 42.9, `Pre-viewable thinking must be credited to thinking, got ${byId.thinking?.seconds}`);
+  assert.ok(byId.wait.seconds <= 6, `Wait must not absorb 43s thinking or 30s buffered tool generation, got ${byId.wait?.seconds}`);
+  assert.ok(m.outputTps < 40, `outputTps must include pre-viewable thinking span instead of dividing by 4.08s: got ${m.outputTps}`);
+  assert.equal(m.liveTiming.waitingFirstToken, false, 'PENDING tool must not trigger waitingFirstToken');
+  assert.equal(m.liveActivity.stage, 'read');
+  assert.equal(m.liveActivity.tool, 'read_file');
+  assert.equal(m.liveActivity.turnRequests, 3);
+  assert.equal(m.liveActivity.turnToolCount, 1);
+  assert.equal(m.recentTrace[0].thinkingSec, 43);
+  assert.equal(m.recentTrace[0].thinkingTokens, 361);
+  assert.equal(m.recentTrace[0].responseTokens, 376);
+});

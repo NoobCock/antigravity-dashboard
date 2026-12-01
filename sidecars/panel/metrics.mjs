@@ -52,7 +52,7 @@ export function toolCategoryCode(typeStr, name) {
   if (/RUN_COMMAND|COMMAND_STATUS|SEND_COMMAND_INPUT|READ_TERMINAL|TERMINAL/i.test(tag)) return 'c';
   if (/CODE_ACTION|WRITE_FILE|EDIT_FILE|REPLACE_FILE|WRITE_TO_FILE|MULTI_REPLACE|\bWRITE\b|\bEDIT\b/i.test(tag)) return 'e';
   if (/SEARCH_WEB|GREP|FIND|BROWSE|READ_URL|\bSEARCH\b/i.test(tag)) return 's';
-  if (/VIEW_FILE|VIEW_CODE|LIST_DIR|READ_RESOURCE|LIST_RESOURCES|\bVIEW\b|\bREAD\b|\bLIST\b/i.test(tag)) return 'r';
+  if (/VIEW_FILE|VIEW_CODE|VIEW_OUTLINE|READ_FILE|LIST_DIR|READ_RESOURCE|LIST_RESOURCES|(?:^|[\s_.-])(?:VIEW|READ|LIST)(?:$|[\s_.-])/i.test(tag)) return 'r';
   return 'o';
 }
 
@@ -83,15 +83,23 @@ function isCompactSystemStep(step) {
 function plannerStepTtft(step) {
   const meta = step?.metadata;
   if (!meta || typeof meta !== 'object') return null;
-  if (typeof meta.w === 'number' && Number.isFinite(meta.w) && meta.w > 0 && meta.w < 3600000) {
-    return meta.w / 1000;
-  }
   const cMs = tsMs(meta.c ?? meta.createdAt);
   const vMs = tsMs(meta.viewableAt);
-  if (Number.isFinite(cMs) && Number.isFinite(vMs) && vMs > cMs && vMs - cMs < 3600000) {
-    return Math.round(vMs - cMs) / 1000;
+  const fMs = tsMs(meta.finishedGeneratingAt ?? meta.e ?? meta.completedAt);
+  const rawW = typeof meta.w === 'number' && Number.isFinite(meta.w) && meta.w > 0 && meta.w < 3600000
+    ? meta.w
+    : (Number.isFinite(cMs) && Number.isFinite(vMs) && vMs > cMs && vMs - cMs < 3600000 ? Math.round(vMs - cMs) : NaN);
+  if (!Number.isFinite(rawW) || rawW <= 0) return null;
+  const gMs = typeof meta.g === 'number' && Number.isFinite(meta.g) && meta.g >= 0 ? meta.g
+    : (Number.isFinite(vMs) && Number.isFinite(fMs) && fMs >= vMs ? fMs - vMs : NaN);
+  const tdMs = typeof meta.td === 'number' && Number.isFinite(meta.td) && meta.td > 0 ? meta.td
+    : (() => { const sec = seconds(step?.plannerResponse?.thinkingDuration); return sec !== null && sec > 0 ? Math.round(sec * 1000) : NaN; })();
+  if (Number.isFinite(tdMs) && Number.isFinite(gMs) && tdMs > gMs) {
+    const preThink = Math.min(rawW, tdMs);
+    const rem = rawW - preThink;
+    return rem > 0 ? Math.round(rem) / 1000 : 0.05;
   }
-  return null;
+  return rawW / 1000;
 }
 
 function mergeIntervals(intervals) {
@@ -150,7 +158,8 @@ function plannerStreamBytes(pr) {
   if (!pr || typeof pr !== 'object') return 0;
   const sb = pr.streamBytes ?? pr._streamBytes;
   if (typeof sb === 'number' && Number.isFinite(sb) && sb >= 0) return sb;
-  return (utf8ByteLength(pr.thinking) || 0) + (utf8ByteLength(pr.response) || 0) + rawValueStringBytes(pr.toolCalls);
+  const respBytes = Math.max(utf8ByteLength(pr.response) || 0, utf8ByteLength(pr.modifiedResponse) || 0);
+  return (utf8ByteLength(pr.thinking) || 0) + respBytes + rawValueStringBytes(pr.toolCalls);
 }
 
 function isCompletedCheckpoint(step) {
@@ -297,12 +306,27 @@ export function trajectoryMetrics(response) {
     const chatTtft = rawChatTtft !== null && rawChatTtft > 0 ? rawChatTtft : null;
     const planners = (generator.stepIndices || []).map(i=>Number.isInteger(i) && i >= 0 ? steps[i] : null)
       .filter(step=>/PLANNER_RESPONSE/.test(String(step?.type || '')));
-    let stepTtft = null;
+    let stepTtft = null, rawStepWaitSec = 0, preViewThinkSec = 0;
     for (const p of planners) {
       const w = plannerStepTtft(p);
-      if (w !== null) { stepTtft = w; break; }
+      if (w !== null && stepTtft === null) stepTtft = w;
+      const pm = p?.metadata;
+      const cMs = tsMs(pm?.c ?? pm?.createdAt);
+      const vMs = tsMs(pm?.viewableAt);
+      const fMs = tsMs(pm?.finishedGeneratingAt ?? pm?.e ?? pm?.completedAt);
+      const wMs = typeof pm?.w === 'number' && Number.isFinite(pm.w) && pm.w > 0 ? pm.w
+        : (Number.isFinite(cMs) && Number.isFinite(vMs) && vMs > cMs ? vMs - cMs : 0);
+      const gMs = typeof pm?.g === 'number' && Number.isFinite(pm.g) && pm.g >= 0 ? pm.g
+        : (Number.isFinite(vMs) && Number.isFinite(fMs) && fMs >= vMs ? fMs - vMs : NaN);
+      const tdMs = typeof pm?.td === 'number' && Number.isFinite(pm.td) && pm.td > 0 ? pm.td
+        : (() => { const sec = seconds(p?.plannerResponse?.thinkingDuration); return sec !== null && sec > 0 ? Math.round(sec * 1000) : NaN; })();
+      rawStepWaitSec += wMs / 1000;
+      if (wMs > 0 && Number.isFinite(tdMs) && Number.isFinite(gMs) && tdMs > gMs) {
+        preViewThinkSec += Math.min(wMs, tdMs) / 1000;
+      }
     }
-    const ttft = stepTtft !== null && chatTtft !== null ? Math.max(chatTtft, stepTtft) : (stepTtft ?? chatTtft);
+    const adjChatTtft = chatTtft !== null && preViewThinkSec > 0 ? Math.max(0.05, chatTtft - preViewThinkSec) : chatTtft;
+    const ttft = stepTtft !== null && adjChatTtft !== null ? Math.max(adjChatTtft, stepTtft) : (stepTtft ?? adjChatTtft);
     counts.input += tokenCount(usage.inputTokens) ?? 0;
     counts.output += output ?? 0;
     counts.responseOutput += responseTokens ?? 0;
@@ -310,7 +334,8 @@ export function trajectoryMetrics(response) {
     counts.cacheRead += tokenCount(usage.cacheReadTokens) ?? 0;
     counts.cacheWrite += tokenCount(usage.cacheWriteTokens) ?? 0;
     if (ttft !== null) ttftValues.push(ttft);
-    modelSeconds += (ttft ?? 0) + (duration ?? 0);
+    const totalWallStepTtft = rawStepWaitSec > 0 ? Math.max(rawStepWaitSec, chatTtft ?? 0) : (chatTtft ?? 0);
+    modelSeconds += totalWallStepTtft + (duration ?? 0);
     const reasons = [];
     if (['outputTokens','responseOutputTokens','thinkingOutputTokens'].some(key=>usage[key] !== undefined && tokenCount(usage[key]) === null) ||
         output !== null && (visible !== null && visible > output || thinking !== null && thinking > output ||
@@ -321,22 +346,31 @@ export function trajectoryMetrics(response) {
     if (attempts.length > 1 && attempts.some(info=>['outputTokens','responseOutputTokens','thinkingOutputTokens'].some(key=>
         tokenCount(info.usage[key]) !== tokenCount(usage[key])))) reasons.push('retry-scope');
     const toolOnly = planners.length > 0 && planners.every(step=>step.plannerResponse?.toolCalls?.length > 0 &&
-      !String(step.plannerResponse?.response || '').trim());
+      !String(step.plannerResponse?.response || '').trim() && !String(step.plannerResponse?.modifiedResponse || '').trim());
     const basis = visible !== null || thinking !== null ? 'response' : 'all-output';
     const totalOut = output ?? ((responseTokens ?? 0) + (thinking ?? 0));
     let fullGenSeconds = null;
     for (const p of planners) {
-      if (typeof p?.metadata?.g === 'number' && Number.isFinite(p.metadata.g) && p.metadata.g >= 250) {
-        fullGenSeconds = (fullGenSeconds ?? 0) + p.metadata.g / 1000;
-        continue;
+      const pm = p?.metadata;
+      const cMs = tsMs(pm?.c ?? pm?.createdAt);
+      const vMs = tsMs(pm?.viewableAt);
+      const fMs = tsMs(pm?.finishedGeneratingAt ?? pm?.e ?? pm?.completedAt);
+      const wMs = typeof pm?.w === 'number' && Number.isFinite(pm.w) && pm.w > 0 ? pm.w
+        : (Number.isFinite(cMs) && Number.isFinite(vMs) && vMs > cMs ? vMs - cMs : 0);
+      const tdMs = typeof pm?.td === 'number' && Number.isFinite(pm.td) && pm.td > 0 ? pm.td
+        : (() => { const sec = seconds(p?.plannerResponse?.thinkingDuration); return sec !== null && sec > 0 ? Math.round(sec * 1000) : NaN; })();
+      let gMs = null;
+      if (typeof pm?.g === 'number' && Number.isFinite(pm.g) && pm.g >= 250) {
+        gMs = pm.g;
+      } else if (Number.isFinite(vMs) && Number.isFinite(fMs) && fMs - vMs >= 250) {
+        gMs = fMs - vMs;
       }
-      const vMs = tsMs(p?.metadata?.viewableAt);
-      const fMs = tsMs(p?.metadata?.finishedGeneratingAt);
-      if (Number.isFinite(vMs) && Number.isFinite(fMs) && fMs - vMs >= 250) {
-        fullGenSeconds = (fullGenSeconds ?? 0) + (fMs - vMs) / 1000;
+      if (gMs !== null) {
+        const preThinkMs = wMs > 0 && Number.isFinite(tdMs) && tdMs > gMs ? Math.min(wMs, tdMs) : 0;
+        fullGenSeconds = (fullGenSeconds ?? 0) + (gMs + preThinkMs) / 1000;
       }
     }
-    if (fullGenSeconds !== null && duration !== null) fullGenSeconds = Math.max(fullGenSeconds, duration);
+    if (fullGenSeconds !== null && duration !== null) fullGenSeconds = Math.max(fullGenSeconds, duration + preViewThinkSec);
     if (fullGenSeconds === null && (duration === null || duration >= 0.25)) {
       if ((thinking ?? 0) > 0 && ttft !== null && ttft > 0) fullGenSeconds = ttft + (duration ?? 0);
       else if (duration !== null && duration > 0) fullGenSeconds = duration;
@@ -344,7 +378,7 @@ export function trajectoryMetrics(response) {
     const outputTps = totalOut !== null && totalOut > 0 && fullGenSeconds !== null && fullGenSeconds >= 0.25 && fullGenSeconds < 7200
       ? totalOut / fullGenSeconds
       : null;
-    const sample = { responseTokens, totalOut, fullGenSeconds, outputTps, duration, ttft, reasons, toolOnly,
+    const sample = { responseTokens, thinkingTokens: thinking, totalOut, fullGenSeconds, outputTps, duration, ttft, reasons, toolOnly,
       createdAtMs: tsMs(chat.chatStartMetadata?.createdAt),
       tps: responseTokens !== null && duration > 0 ? responseTokens / duration : null,
       model: chat.modelDisplayName || chat.responseModel || String(chat.model || usage.model || ''), basis,
@@ -368,8 +402,8 @@ export function trajectoryMetrics(response) {
   const basisSamples = accepted.length ? accepted : samples;
   const PLANNER_STEP_RE = /PLANNER_RESPONSE/i;
   const TOOL_STEP_RE = /SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL/i;
-  const ACTIVE_PLANNER_STATUS_RE = /RUNNING|IN_PROGRESS|GENERATING|STREAMING|PENDING/i;
-  const ACTIVE_TOOL_STATUS_RE = /RUNNING|EXECUTING|IN_PROGRESS/i;
+  const ACTIVE_PLANNER_STATUS_RE = /RUNNING|IN_PROGRESS|GENERATING|STREAMING|PENDING|WAITING|QUEUED|EXECUTING/i;
+  const ACTIVE_TOOL_STATUS_RE = /RUNNING|EXECUTING|IN_PROGRESS|PENDING|QUEUED|WAITING/i;
   const SETTLED_STEP_STATUS_RE = /DONE|COMPLETED|CLEARED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR|SKIPPED/i;
   const isPlannerStep = s => PLANNER_STEP_RE.test(String(s?.type || ''));
   const isErrorStep = s => /ERROR_MESSAGE/i.test(String(s?.type || ''));
@@ -410,7 +444,20 @@ export function trajectoryMetrics(response) {
   let activeToolStartedAt = null, activeModelStartedAt = null, liveStream = null;
   let waitingFirstToken = false, firstTokenWaitStartedAt = null, waitingRequestKey = null;
   let liveActivity = null;
-  const stepHasOutput = s => Boolean(s?.metadata?.viewableAt || typeof s?.metadata?.g === 'number' || s?.plannerResponse?.toolCalls?.length > 0 || plannerStreamBytes(s?.plannerResponse) > 0);
+  const hasRespField = p => Boolean(
+    p?.response === '1'
+    || (typeof p?.response === 'string' && p.response.trim())
+    || p?.modifiedResponse === '1'
+    || (typeof p?.modifiedResponse === 'string' && p.modifiedResponse.trim())
+  );
+  const stepHasOutput = s => Boolean(
+    s?.metadata?.viewableAt
+    || typeof s?.metadata?.g === 'number'
+    || s?.plannerResponse?.toolCalls?.length > 0
+    || plannerStreamBytes(s?.plannerResponse) > 0
+    || (seconds(s?.plannerResponse?.thinkingDuration) ?? 0) > 0
+    || hasRespField(s?.plannerResponse)
+  );
   const stepEndTs = (s, idx = -1) => {
     if (!s) return NaN;
     const m = s.metadata;
@@ -492,7 +539,7 @@ export function trajectoryMetrics(response) {
             }
           : { stage: 'wait', startedAt: firstTokenWaitStartedAt, waitSince: firstTokenWaitStartedAt, retryAttempts: 0, activeToolCount: 0, streamBytes: bytes };
       } else {
-        const hasResp = Boolean(pr?.response === '1' || (typeof pr?.response === 'string' && pr.response.trim()));
+        const hasResp = hasRespField(pr);
         const hasTools = Boolean((Array.isArray(pr?.toolCalls) && pr.toolCalls.length > 0) || pr?._toolCallBytes > 0);
         const hasThink = Boolean(pr?._thinkingBytes > 0 || (typeof pr?.thinking === 'string' ? pr.thinking.length > 0 : pr?.thinking > 0) || (seconds(pr?.thinkingDuration) ?? 0) > 0);
         const stage = hasResp ? 'generating' : hasTools ? 'tool-calling' : hasThink ? 'thinking' : 'generating';
@@ -635,9 +682,36 @@ export function trajectoryMetrics(response) {
         }
       }
     }
+    if (liveActivity) {
+      let turnReqs = 0, turnTools = 0, firstTurnStepMs = NaN;
+      for (let k = lastUserInputStep + 1; k < steps.length; k++) {
+        if (isPlannerStep(steps[k])) turnReqs++;
+        else if (isToolStep(steps[k])) turnTools++;
+        if (!Number.isFinite(firstTurnStepMs)) {
+          const sm = steps[k]?.metadata;
+          const ts = isToolStep(steps[k])
+            ? tsMs(sm?.s ?? sm?.startedAt ?? sm?.c ?? sm?.createdAt)
+            : tsMs(sm?.c ?? sm?.createdAt ?? sm?.s ?? sm?.startedAt);
+          if (Number.isFinite(ts)) firstTurnStepMs = ts;
+        }
+      }
+      const turnStartMs = Number.isFinite(respUserInputMs) ? respUserInputMs : firstTurnStepMs;
+      if (Number.isFinite(turnStartMs)) liveActivity.turnStartedAt = new Date(turnStartMs).toISOString();
+      liveActivity.turnRequests = turnReqs;
+      liveActivity.turnToolCount = turnTools;
+    }
   }
 
   // End-to-end Working breakdown & Request Cycles (counts + non-overlapping intervals).
+  const normalTtftsMs = samples
+    .filter(s => typeof s.ttft === 'number' && Number.isFinite(s.ttft) && s.ttft > 0 && s.ttft < 30
+      && typeof s.duration === 'number' && s.duration >= 0.5
+      && (s.totalOut ?? 0) / s.duration <= 400)
+    .map(s => Math.round(s.ttft * 1000))
+    .sort((a, b) => a - b);
+  const baselineTtftMs = normalTtftsMs.length
+    ? Math.max(1000, Math.min(6000, normalTtftsMs[Math.floor(normalTtftsMs.length / 2)]))
+    : 3000;
   const phaseIntervals = Object.fromEntries(PHASE_ORDER.map(k => [k, []]));
   const phaseCounts = Object.fromEntries(PHASE_ORDER.map(k => [k, 0]));
   const coveredSamples = new Set();
@@ -725,19 +799,48 @@ export function trajectoryMetrics(response) {
         : (() => { const sec = seconds(s.plannerResponse?.thinkingDuration); return sec !== null && sec > 0 ? Math.round(sec * 1000) : NaN; })();
       let stepRecordedInterval = false;
       const waitStart = Number.isFinite(cMs) ? cMs : (Number.isFinite(vMs) && Number.isFinite(wMs) ? vMs - wMs : lastAnchorMs);
-      if (Number.isFinite(waitStart) && Number.isFinite(vMs) && vMs > waitStart && vMs - waitStart < 7200000) {
-        phaseIntervals.wait.push([waitStart, vMs]);
-        cycle.intervals.push([waitStart, vMs]);
-        phaseCounts.wait++;
+      const waitSpanMs = Number.isFinite(waitStart) && Number.isFinite(vMs) && vMs > waitStart && vMs - waitStart < 7200000 ? vMs - waitStart : 0;
+      const genMs = Number.isFinite(vMs) && Number.isFinite(fMs) && fMs >= vMs && fMs - vMs < 7200000 ? fMs - vMs : 0;
+      const hasOverflowThink = Number.isFinite(tdMs) && tdMs > genMs && waitSpanMs > 0;
+      const preViewThinkMs = hasOverflowThink ? Math.min(waitSpanMs, tdMs) : 0;
+      const isBufferedOutput = !hasOverflowThink && (!Number.isFinite(tdMs) || tdMs <= 0)
+        && genMs < 1500 && linked && (linked.totalOut ?? 0) >= 100
+        && (waitSpanMs > 15000 || ((linked.totalOut ?? 0) >= 300 && waitSpanMs > 5000))
+        && (linked.totalOut / Math.max(0.05, genMs / 1000)) > 500;
+      const bufferedWaitMs = isBufferedOutput ? Math.min(waitSpanMs, baselineTtftMs) : 0;
+      if (waitSpanMs > 0) {
+        const actualWaitEnd = isBufferedOutput ? waitStart + bufferedWaitMs : vMs - preViewThinkMs;
+        if (actualWaitEnd > waitStart) {
+          phaseIntervals.wait.push([waitStart, actualWaitEnd]);
+          cycle.intervals.push([waitStart, actualWaitEnd]);
+          phaseCounts.wait++;
+        }
         stepRecordedInterval = true;
       }
       if (Number.isFinite(vMs) && Number.isFinite(fMs) && fMs >= vMs && fMs - vMs < 7200000) {
-        const waitSpanMs = Number.isFinite(waitStart) && vMs > waitStart ? vMs - waitStart : 0;
-        const genMs = fMs - vMs;
-        const postThinkMs = Number.isFinite(tdMs) ? Math.max(0, Math.min(genMs, tdMs - waitSpanMs)) : 0;
-        const splitMs = vMs + postThinkMs;
-        if (postThinkMs > 0) { phaseIntervals.thinking.push([vMs, splitMs]); phaseCounts.thinking++; stepRecordedInterval = true; }
-        if (fMs > splitMs) { phaseIntervals.output.push([splitMs, fMs]); phaseCounts.output++; stepRecordedInterval = true; }
+        if (isBufferedOutput) {
+          const outStart = waitStart + bufferedWaitMs;
+          if (fMs > outStart) {
+            phaseIntervals.output.push([outStart, fMs]);
+            phaseCounts.output++;
+            cycle.intervals.push([outStart, vMs]);
+            stepRecordedInterval = true;
+          }
+        } else if (preViewThinkMs > 0) {
+          const postThinkMs = Math.min(genMs, Math.max(0, tdMs - preViewThinkMs));
+          const thinkStart = vMs - preViewThinkMs;
+          const thinkEnd = vMs + postThinkMs;
+          phaseIntervals.thinking.push([thinkStart, thinkEnd]);
+          phaseCounts.thinking++;
+          stepRecordedInterval = true;
+          if (fMs > thinkEnd) { phaseIntervals.output.push([thinkEnd, fMs]); phaseCounts.output++; }
+          cycle.intervals.push([thinkStart, vMs]);
+        } else {
+          const postThinkMs = Number.isFinite(tdMs) ? Math.max(0, Math.min(genMs, tdMs - waitSpanMs)) : 0;
+          const splitMs = vMs + postThinkMs;
+          if (postThinkMs > 0) { phaseIntervals.thinking.push([vMs, splitMs]); phaseCounts.thinking++; stepRecordedInterval = true; }
+          if (fMs > splitMs) { phaseIntervals.output.push([splitMs, fMs]); phaseCounts.output++; stepRecordedInterval = true; }
+        }
         cycle.intervals.push([vMs, fMs]);
       } else if (Number.isFinite(waitStart) && Number.isFinite(fMs) && fMs > waitStart && fMs - waitStart < 7200000) {
         const spanMs = fMs - waitStart;
@@ -987,15 +1090,20 @@ export function trajectoryMetrics(response) {
       const stage = isAct
         ? (!hasFirstTok ? 'wait' : liveActivity?.stage || 'generating')
         : (toolOnly ? 'tool-calling' : Number.isFinite(tdMs) && tdMs > 0 ? 'thinking' : 'output');
+      const linked = sampleByPlannerStep.get(i);
       const sb = isAct ? plannerStreamBytes(pr) : 0;
+      const thinkSecVal = Number.isFinite(tdMs) && tdMs > 0 ? Math.round((tdMs / 1000) * 10) / 10 : undefined;
       traceItems.push({
         kind: 'planner',
         stage,
         ...(toolOnly ? { tool: 'tool_calls' } : {}),
-        status: isAct || /RUNNING|GENERATING|STREAMING|PENDING/i.test(stStr) ? 'running' : 'done',
+        status: isAct || /RUNNING|GENERATING|STREAMING|PENDING|WAITING|QUEUED|EXECUTING/i.test(stStr) ? 'running' : 'done',
         ...(Number.isFinite(cMs) ? { startedAt: new Date(cMs).toISOString() } : {}),
         ...(Number.isFinite(fMs) ? { completedAt: new Date(fMs).toISOString() } : {}),
         ...(Number.isFinite(spanMs) && spanMs >= 0 ? { durationSec: Math.round((spanMs / 1000) * 10) / 10 } : {}),
+        ...(thinkSecVal !== undefined ? { thinkingSec: thinkSecVal } : {}),
+        ...(typeof linked?.responseTokens === 'number' && linked.responseTokens > 0 ? { responseTokens: linked.responseTokens } : {}),
+        ...(typeof linked?.thinkingTokens === 'number' && linked.thinkingTokens > 0 ? { thinkingTokens: linked.thinkingTokens } : {}),
         ...(sb > 0 ? { streamBytes: sb } : {}),
       });
       if (Number.isFinite(fMs)) traceAnchorMs = fMs;
@@ -1037,7 +1145,7 @@ export function trajectoryMetrics(response) {
       }
     }
   }
-  const recentTrace = traceItems.slice(-10);
+  const recentTrace = traceItems.slice(-14);
 
   return {
     source: 'Antigravity request metadata', status: response.status || null,

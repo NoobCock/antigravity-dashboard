@@ -36,11 +36,11 @@ const chatModelNode={usage,model:scalar,modelDisplayName:scalar,responseModel:sc
 const generators={'*':{stepIndices:{'*':scalar},chatModel:chatModelNode}};
 const TOOL_STEP_RE=/SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL/i;
 const ERROR_STEP_RE=/ERROR_MESSAGE/i;
-const ACTIVE_PLANNER_STATUS_RE=/RUNNING|IN_PROGRESS|GENERATING|STREAMING|PENDING/i;
+const ACTIVE_PLANNER_STATUS_RE=/RUNNING|IN_PROGRESS|GENERATING|STREAMING|PENDING|WAITING|QUEUED|EXECUTING/i;
 const DONE_STATUS_RE=/DONE|COMPLETED/i;
 const toolCallNode={name:scalar};
 const errorObjNode={code:scalar,shortError:errorKind};
-const plannerNode={thinking:length,response:nonempty,toolCalls:calls,thinkingDuration:scalar};
+const plannerNode={thinking:length,response:nonempty,modifiedResponse:nonempty,toolCalls:calls,thinkingDuration:scalar};
 const stepNode={type:scalar,status:scalar,metadata:{createdAt:scalar,viewableAt:scalar,finishedGeneratingAt:scalar,startedAt:scalar,completedAt:scalar,toolCall:toolCallNode,modelUsage:stepUsage},
  checkpoint:{checkpointIndex:scalar,includedStepIndexStart:scalar,includedStepIndexEnd:scalar,sessionSummary:length},
  plannerResponse:plannerNode,
@@ -66,7 +66,7 @@ function addUtf8Bytes(token,text){
  }
 }
 export class TrajectoryJson {
- constructor({maxRetainedBytes=16*1024*1024}={}){this.maxRetainedBytes=maxRetainedBytes;}
+ constructor({maxRetainedBytes=48*1024*1024}={}){this.maxRetainedBytes=maxRetainedBytes;}
  stack=[];token=null;result=undefined;done=false;retained=0;
  fail(){throw new Error('Antigravity 接口返回了无法解析的数据');}
  charge(n){if((this.retained+=n)>this.maxRetainedBytes)throw new Error('会话统计数据超过采集上限');}
@@ -85,7 +85,7 @@ export class TrajectoryJson {
   if(c==='{'||c==='['){
    if(!this.valueAllowed()||this.stack.length>=64)this.fail();const node=this.node(),array=c==='[';
    const out=typeof node==='object'?(array?[]:{}):null;if(out)this.charge(64);
-   this.stack.push({node,array,out,count:0,streamBytes:0,toolBytes:0,key:null,expect:array?'valueOrEnd':'keyOrEnd'});return;
+   this.stack.push({node,array,out,count:0,streamBytes:0,toolBytes:0,respBytes:0,modRespBytes:0,key:null,expect:array?'valueOrEnd':'keyOrEnd'});return;
   }
   if(c==='}'||c===']'){
    if(!f||f.array!==(c===']')||!['commaOrEnd',f.array?'valueOrEnd':'keyOrEnd'].includes(f.expect))this.fail();
@@ -96,8 +96,17 @@ export class TrajectoryJson {
    }
    if(f.node===plannerNode&&f.out){
     const thinkingBytes=typeof f.out.thinking==='number'?f.out.thinking:0;
-    delete f.out.thinking;
-    f.out._streamBytes=thinkingBytes+f.streamBytes;
+    const textBytes=Math.max(f.respBytes||0,f.modRespBytes||0);
+    if(f.out.modifiedResponse==='1'&&f.out.response!=='1'){
+     this.retained=Math.max(0,this.retained-retainedSize(f.out.response));
+     f.out.response='1';
+     delete f.out.modifiedResponse;
+    }else if(Object.hasOwn(f.out,'modifiedResponse')){
+     this.retained=Math.max(0,this.retained-retainedSize(f.out.modifiedResponse));
+     delete f.out.modifiedResponse;
+    }
+    if(Object.hasOwn(f.out,'thinking')){this.retained=Math.max(0,this.retained-32);delete f.out.thinking;}
+    f.out._streamBytes=thinkingBytes+textBytes+f.toolBytes;
     if(thinkingBytes>0)f.out._thinkingBytes=thinkingBytes;
     if(f.toolBytes>0)f.out._toolCallBytes=f.toolBytes;
    }
@@ -181,6 +190,8 @@ export class TrajectoryJson {
      }
     }
    }
+   if(f.node===calls&&f.out)this.retained=Math.max(0,this.retained-retainedSize(f.out)+(f.count?128:64));
+   else if(f.node===presence&&f.out)this.retained=Math.max(0,this.retained-retainedSize(f.out));
    this.finishValue(f.node===presence?true:f.node===toolCallNode?(f.out?.name?f.out:true):f.node===calls?(f.count?[{}]:[]):f.out||DROP);return;
   }
   if(c===':'){if(!f||f.array||f.expect!=='colon')this.fail();f.expect='value';return;}
@@ -213,7 +224,11 @@ export class TrajectoryJson {
   if(t.callsFrame)t.callsFrame.streamBytes+=bytes;
   if(t.node===nonempty){
    const top=this.stack.at(-1);
-   if(top?.node===plannerNode)top.streamBytes+=bytes;
+   if(top?.node===plannerNode){
+    if(top.key==='modifiedResponse')top.modRespBytes=Math.max(top.modRespBytes||0,bytes);
+    else if(top.key==='response')top.respBytes=Math.max(top.respBytes||0,bytes);
+    else top.streamBytes+=bytes;
+   }
   }
   let value=DROP;
   if(t.node===nonempty)value=t.any?'1':'';

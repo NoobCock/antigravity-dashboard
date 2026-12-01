@@ -182,3 +182,26 @@ test('projects sanitized ERROR_MESSAGE classifications and compact SYSTEM_MESSAG
  const withNextTurn={...projected,trajectory:{...projected.trajectory,steps:[...projected.trajectory.steps,{type:'CORTEX_STEP_TYPE_USER_INPUT',metadata:{createdAt:'2026-12-01T14:12:00Z'}}]}};
  assert.deepEqual(trajectoryMetrics(withNextTurn).previousFailure,{count:2,kind:'conn-closed',detail:'wsasend',lastAt:'2026-12-01T14:11:00.000Z'});
 });
+test('modifiedResponse streaming activates generating stage without double-counting and 32K steps stay within budget',()=>{
+ const modOnly={status:'CASCADE_RUN_STATUS_RUNNING',trajectory:{cascadeId:id,steps:[
+  {type:'CORTEX_STEP_TYPE_USER_INPUT',metadata:{createdAt:'2026-12-01T15:00:00Z'}},
+  {type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',status:'CORTEX_STEP_STATUS_GENERATING',metadata:{createdAt:'2026-12-01T15:00:01Z'},
+   plannerResponse:{thinking:'plan',modifiedResponse:'Streaming visible answer text'}},
+ ],generatorMetadata:[]}};
+ const projMod=project(JSON.stringify(modOnly),11);
+ const mProj=trajectoryMetrics(projMod),mRaw=trajectoryMetrics(modOnly);
+ assert.deepEqual(mProj,mRaw);
+ assert.equal(mProj.liveTiming.waitingFirstToken,false);
+ assert.equal(mProj.liveActivity.stage,'generating');
+ assert.equal(mProj.liveStream.hasFirstToken,true);
+ assert.equal(mProj.liveStream.bytes,Buffer.byteLength('plan','utf8')+Buffer.byteLength('Streaming visible answer text','utf8'));
+
+ const bigSteps=[];
+ for(let i=0;i<33000;i++){
+  bigSteps.push({type:'CORTEX_STEP_TYPE_VIEW_FILE',status:'CORTEX_STEP_STATUS_DONE',metadata:{createdAt:'2026-12-01T10:00:00.000000Z',viewableAt:'2026-12-01T10:00:01.000000Z',finishedGeneratingAt:'2026-12-01T10:00:01.000000Z',startedAt:'2026-12-01T10:00:01.000000Z',completedAt:'2026-12-01T10:00:01.500000Z',toolCall:{name:'read_file',argumentsJson:'{"path":"x"}'}}});
+ }
+ const p=new TrajectoryJson();
+ p.write(JSON.stringify({steps:bigSteps}));
+ const bigProj=p.end();
+ assert.equal(bigProj.steps.length,33000);
+});

@@ -36,7 +36,7 @@ export function compactHistoricalStep(s){
  }
  if(/PLANNER_RESPONSE/i.test(typeStr)){
   const pr=s.plannerResponse;
-  const toolOnly=Boolean(pr&&typeof pr==='object'&&Array.isArray(pr.toolCalls)&&pr.toolCalls.length>0&&!String(pr.response||'').trim());
+  const toolOnly=Boolean(pr&&typeof pr==='object'&&Array.isArray(pr.toolCalls)&&pr.toolCalls.length>0&&!String(pr.response||'').trim()&&!String(pr.modifiedResponse||'').trim());
   const c=parseTs(meta?.c??meta?.createdAt);
   const v=parseTs(meta?.viewableAt);
   const f=parseTs(meta?.finishedGeneratingAt);
@@ -112,7 +112,7 @@ export class TrajectoryReader {
  // Serialized statistics budget, not transcript/response size. Local resource
  // experiments cover 1K/8K/32K records; 8 MiB bounds retained objects well below
  // the 32K-record case (~100 MiB extra heap). See docs/LONG_CONVERSATIONS.md.
- constructor(client,{budgetBytes=8*1024*1024,idleRecheckMs=10000}={}){this.client=client;this.budgetBytes=budgetBytes;this.idleRecheckMs=idleRecheckMs;}
+ constructor(client,{budgetBytes=24*1024*1024,idleRecheckMs=10000}={}){this.client=client;this.budgetBytes=budgetBytes;this.idleRecheckMs=idleRecheckMs;}
  entries=new Map();epoch=0;endpoint=null;summaries=null;summaryAt=-Infinity;summaryPending=null;cachedBytes=0;
  reset(){this.epoch++;this.entries.clear();this.summaries=null;this.summaryAt=-Infinity;this.summaryPending=null;this.cachedBytes=0;}
  trim(keep){for(const [key,e]of this.entries){if(this.cachedBytes<=this.budgetBytes)break;if(key===keep||e.pending)continue;this.cachedBytes-=e.bytes;this.entries.delete(key);}}

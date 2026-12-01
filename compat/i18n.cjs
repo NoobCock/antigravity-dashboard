@@ -35,6 +35,7 @@ module.exports = function createDashboardI18n(initialLanguage) {
       traceRunning:'Running',traceDone:'Done',traceError:'Failed',traceAttempt:'Attempt #{n}',
       errStreamTimeout:'Stream idle timeout ({detail})',errConnClosed:'Connection forcibly closed ({detail})',errCanceled:'Canceled by user',errDeadline:'Deadline exceeded',errRateLimit:'Rate limited ({detail})',errHttp:'HTTP {detail}',errContextLimit:'Context limit exceeded',errNetwork:'Network / TLS error',errApi:'Upstream API error',
       miniModel:'Model',miniTool:'Tool',miniToday:'Today',miniMonth:'Month',miniTotal:'Total',miniHit:'Hit',miniOut:'Out',miniRead:'Read',
+      liveWorkTitle:'Live work details',liveWorkTurnElapsed:'Turn elapsed',liveWorkStepState:'Current step',liveWorkTurnReqs:'Turn ops',liveWorkIdle:'No active step right now',liveWorkToolsCount:'{n} tools',liveWorkReqOps:'{reqs} req · {tools} tool',liveWorkStreamTag:'~{tok} tok stream',liveWorkThinkTag:'Think {sec}',
       updateCheck:'Check',updateChecking:'Checking…',updateNow:'Update',updateUpdating:'Updating…',updateAuto:'Auto',updateLatest:'Up to date',updateAvailable:'v{version} available',updateApplied:'Updated to v{version}',updateFailed:'Check failed',updateDev:'Dev',
     },
     'zh-CN':{
@@ -68,6 +69,7 @@ module.exports = function createDashboardI18n(initialLanguage) {
       traceRunning:'运行中',traceDone:'完成',traceError:'报错',traceAttempt:'第 {n} 次',
       errStreamTimeout:'流空闲超时 ({detail})',errConnClosed:'远端强断连接 ({detail})',errCanceled:'已取消',errDeadline:'请求超时',errRateLimit:'触发限流 ({detail})',errHttp:'HTTP 错误 {detail}',errContextLimit:'上下文超出限制',errNetwork:'网络 / TLS 异常',errApi:'上游接口错误',
       miniModel:'模型',miniTool:'工具',miniToday:'今日',miniMonth:'本月',miniTotal:'累计',miniHit:'命中',miniOut:'输出',miniRead:'读取',
+      liveWorkTitle:'实时工作详情',liveWorkTurnElapsed:'本轮耗时',liveWorkStepState:'当前状态',liveWorkTurnReqs:'本轮执行',liveWorkIdle:'当前暂无进行中的步骤',liveWorkToolsCount:'{n} 个工具',liveWorkReqOps:'{reqs} 请求 · {tools} 工具',liveWorkStreamTag:'流式 ~{tok} tok',liveWorkThinkTag:'思考 {sec}',
       updateCheck:'检查',updateChecking:'检查中…',updateNow:'更新',updateUpdating:'更新中…',updateAuto:'自动',updateLatest:'已是最新',updateAvailable:'有新版 v{version}',updateApplied:'已更新至 v{version}',updateFailed:'检查失败',updateDev:'开发版',
     },
   };
