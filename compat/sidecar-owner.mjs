@@ -9,13 +9,14 @@ const newer=(a,b)=>a.startedAt>b.startedAt||a.startedAt===b.startedAt&&a.token>b
 
 export class SidecarOwner {
   constructor(data,{pid=process.pid,startedAt=Math.floor(Date.now()-process.uptime()*1000),token=randomUUID(),interval=2000,isAlive=alive}={}) {
-    this.file=join(data,'active-sidecar.json');this.data=data;this.pid=pid;this.startedAt=startedAt;this.token=token;this.interval=interval;this.running=false;
+    this.file=join(data,'active-sidecar.json');this.data=data;this.pid=pid;this.startedAt=startedAt;this.token=token;this.interval=interval;this.running=false;this.claimed=false;
     this.isAlive=isAlive;
   }
   async read(){return JSON.parse(await readFile(this.file,'utf8'));}
   async isOwner(){
     if(!this.running)return false;
-    try{const owner=await this.read();return owner.pid===this.pid&&owner.token===this.token;}catch{return false;}
+    try{const owner=await this.read();const ok=owner.pid===this.pid&&owner.token===this.token;if(ok)this.claimed=true;return ok;}
+    catch(error){return this.claimed&&['EBUSY','EPERM','EACCES'].includes(error?.code);}
   }
   async claim(){
     mkdirSync(this.data,{recursive:true});

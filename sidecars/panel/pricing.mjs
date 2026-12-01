@@ -296,6 +296,7 @@ function findLiveEntry(text, liveModels) {
   const norm = normalizeKey(text);
   const orchMatch = text.match(/^orchestrator\s*\(\s*([^)]+)\s*\)$/i);
   const orchKey = orchMatch ? normalizeKey('gemini 4 ' + orchMatch[1]) : null;
+  const candidates = [];
   for (const entry of Object.values(liveModels)) {
     if (!entry?.canonical) continue;
     const cNorm = normalizeKey(entry.canonical);
@@ -303,11 +304,15 @@ function findLiveEntry(text, liveModels) {
     if (norm === cNorm || (idNorm && norm === idNorm) || (orchKey && (orchKey === cNorm || orchKey === idNorm))) {
       return entry;
     }
-    if (norm.startsWith(cNorm + ' ') || (idNorm && norm.startsWith(idNorm + ' '))) {
-      return entry;
-    }
+    const prefixLen = Math.max(
+      norm.startsWith(cNorm + ' ') ? cNorm.length : 0,
+      idNorm && norm.startsWith(idNorm + ' ') ? idNorm.length : 0,
+    );
+    if (prefixLen > 0) candidates.push({ entry, prefixLen });
   }
-  return null;
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => b.prefixLen - a.prefixLen);
+  return candidates[0].entry;
 }
 
 function evaluateLiveEntry(entry, atMs) {

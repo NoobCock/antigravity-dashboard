@@ -25,7 +25,30 @@ module.exports = function installAgPulseInlineWidget() {
   const SAMPLE_OPTIONS=[500,1000,2000,5000];
   let sampleIntervalMs=SAMPLE_OPTIONS.includes(Number(localGet('ag-pulse-tps-interval')))?Number(localGet('ag-pulse-tps-interval')):1000;
   let tpsSeries=[],tpsSeriesConvo=null,tpsChartHoverIdx=null,sampleTimerId=null,liveTimerId=null;
-  let streamState={convo:null,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,lastCompletedReqs:-1};
+  let streamState={convo:null,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,liveDecodeTps:null,lastCompletedReqs:-1,lastHistSig:''};
+  const TTFT_HOLD_MS=3800;
+  const blankTtft=(convo=null)=>({convo,phase:'idle',waitKey:'',waitStartMs:0,holdValue:null,holdUntilMs:0,optimisticUntilMs:0,baseReqs:-1,lastSeenStepIdx:-1});
+  const ttftStates=new Map();
+  let ttftState=blankTtft(null);
+  function rememberTtft(st){
+    if(!st?.convo)return;
+    ttftStates.delete(st.convo);
+    ttftStates.set(st.convo,{...st});
+    if(ttftStates.size>40)ttftStates.delete(ttftStates.keys().next().value);
+  }
+  let workExpanded=localGet('ag-pulse-work-open')==='1';
+  let workPanelAnim=null,workHoverPhase='',odoLastText='';
+  const WORK_COLORS={thinking:'#8b5cf6',output:'#3b82f6',wait:'#f59e0b',retry:'#ef4444',read:'#06b6d4',edit:'#10b981',cmd:'#f97316',search:'#ec4899',mcp:'#6366f1',compacting:'#14b8a6',other:'#94a3b8'};
+  const WORK_LABELS={wait:'phaseWait',retry:'phaseRetry',thinking:'phaseThinking',output:'phaseOutput',read:'phaseRead',edit:'phaseEdit',cmd:'phaseCmd',search:'phaseSearch',mcp:'phaseMcp',compacting:'phaseCompacting',other:'phaseOther'};
+  const WORK_STAGE_KEYS={wait:'workStageWait',retry:'workStageRetry',thinking:'workStageThinking',generating:'workStageGenerating','tool-calling':'workStageToolCalling',read:'workStageRead',edit:'workStageEdit',cmd:'workStageCmd',search:'workStageSearch',mcp:'workStageMcp',compacting:'workStageCompacting',other:'workStageOther'};
+  const ERR_KEYS={'stream-timeout':'errStreamTimeout','conn-closed':'errConnClosed',canceled:'errCanceled','deadline-exceeded':'errDeadline','rate-limit':'errRateLimit','http-error':'errHttp','context-limit':'errContextLimit',network:'errNetwork','api-error':'errApi'};
+  const HOST_STATUS_RE=/^(?:Working|Thinking|Compacting|Generating|Retrying|工作中|思考中|压缩中)(?:\.{0,3}|\s*·\s*[^\n]{1,32})?$/i;
+  function formatErrText(kind,detail){
+    const key=ERR_KEYS[kind]||'errApi';
+    const det=detail||(kind==='stream-timeout'?'10m':kind==='conn-closed'?'tcp':kind==='rate-limit'?'429':'5xx');
+    return t(key,{detail:det});
+  }
+  let composerBusy=false;
   let nativeUsageStyle=null,nativeUsageFrame=null,cardAnim=null,cardBodyAnim=null,cardAnimEl=null,cardPositionDeferred=false,miniAnim=null;
   const activeExitItems=new Set();
   const NATIVE_USAGE_STYLE_ID='ag-pulse-native-usage-css';
@@ -93,12 +116,19 @@ module.exports = function installAgPulseInlineWidget() {
   function syncConversation(){
     const id=conversationId();
     if(id===lastConversation)return false;
+    const prevConvo=lastConversation;
+    if(prevConvo&&ttftState.convo===prevConvo)rememberTtft(ttftState);
     lastConversation=id;requestEpoch++;pending=false;refreshRequest=null;lastFetch=0;
+    composerBusy=Boolean(composer&&isComposerStopVisible());
+    ttftState=id&&ttftStates.has(id)?{...ttftStates.get(id)}:blankTtft(id);
+    if(ttftState.phase==='hold'&&Date.now()>=ttftState.holdUntilMs){ttftState.phase='idle';ttftState.holdValue=null;ttftState.holdUntilMs=0;}
     clearTimeout(switchTimer);switchTimer=null;
     tpsSeries=[];tpsSeriesConvo=null;tpsChartHoverIdx=null;
+    odoLastText='';workHoverPhase='';if(workPanelAnim){workPanelAnim.cancel();workPanelAnim=null;}
     stopDensityMotion();densityFrame=null;densityProbe=null;
     manualRequest=null;refreshBusy(false);
-    const cachedSpeed=id?convoCache.get(id)||null:null;
+    const cachedRaw=id?convoCache.get(id)||null:null;
+    const cachedSpeed=cachedRaw?{...cachedRaw,_cached:true}:null;
     const keepAccount=Boolean(data&&(data.groups?.length||data.usage||data.quotaEstimate));
     data=keepAccount?{...data,speed:cachedSpeed,sessionError:null}:{connection:'offline',groups:[],speed:cachedSpeed};
     if(!keepAccount)group=null;
@@ -375,8 +405,9 @@ module.exports = function installAgPulseInlineWidget() {
   // that guided destination available until the user chooses or leaves it.
   const cardEngaged=()=>Boolean((cardPinned&&cardName)||root?.activeElement?.matches(':focus-visible')||(guideOpened&&!guideDismissed&&cardName==='context'&&root?.activeElement?.matches('[data-language-choice]'))||groupMenu||node?.matches(':hover')||root?.querySelector('.card:not([hidden]):not([data-exit-ghost]):hover'));
   function cardVisibility(element,visible){
-    if(visible){hidden(element,false);if(element.hasAttribute('popover')&&!element.matches(':popover-open'))element.showPopover();}
-    else {if(element.hasAttribute('popover')&&element.matches(':popover-open'))element.hidePopover();hidden(element,true);}
+    if(!element)return;
+    if(visible){hidden(element,false);if(element.isConnected&&element.hasAttribute('popover')&&!element.matches(':popover-open'))element.showPopover();}
+    else {if(element.isConnected&&element.hasAttribute('popover')&&element.matches(':popover-open'))element.hidePopover();hidden(element,true);}
   }
   function zeroShadow(s){
     if(!s||s==='none')return 'none';
@@ -467,9 +498,9 @@ module.exports = function installAgPulseInlineWidget() {
     if(stage)cardVisibility(stage,false);
   }
   function playExitGhost(sourceEl,keyframes,options,bodyKeyframes=null){
-    if(disposed||densityMedia.matches||!sourceEl?.animate)return;
+    if(disposed||!node?.isConnected||densityMedia.matches||!sourceEl?.animate)return;
     const stage=$('exit-stage');
-    if(!stage)return;
+    if(!stage?.isConnected)return;
     const r=sourceEl.getBoundingClientRect();
     if(r.width<6||r.height<6)return;
     const ghost=sourceEl.cloneNode(true);
@@ -482,7 +513,7 @@ module.exports = function installAgPulseInlineWidget() {
     }
     ghost.hidden=false;
     ghost.dataset.exitGhost='1';
-    ghost.style.cssText+=`;display:block!important;position:fixed!important;left:${r.left}px!important;top:${r.top}px!important;width:${r.width}px!important;height:${r.height}px!important;max-height:none!important;margin:0!important;pointer-events:none!important;overflow:hidden!important;`;
+    ghost.style.cssText+=`;display:block!important;position:fixed!important;left:${r.left}px!important;top:${r.top}px!important;bottom:auto!important;width:${r.width}px!important;height:${r.height}px!important;max-height:none!important;margin:0!important;pointer-events:none!important;overflow:hidden!important;`;
     cardVisibility(stage,true);
     stage.append(ghost);
     const entry={ghost,anim:null,bodyAnim:null};
@@ -612,9 +643,10 @@ module.exports = function installAgPulseInlineWidget() {
       }
     }
     changingCards=true;
-    try{closeGroup();cardName=null;for(const e of root?.querySelectorAll('[data-card]')||[])e.setAttribute('aria-expanded','false');for(const e of root?.querySelectorAll('.card:not([data-exit-ghost])')||[])cardVisibility(e,false);}
+    try{closeGroup();cardName=null;for(const e of root?.querySelectorAll('[data-card]')||[])e.setAttribute('aria-expanded','false');for(const e of root?.querySelectorAll('.card:not([data-exit-ghost])')||[])cardVisibility(e,false);if(immediate)cardVisibility($('live-anchor-pill'),false);}
     finally{changingCards=false;}
-    updateGuide();
+    updateGuide({immediate});
+    if(!immediate)positionAnchorPill();
   }
   function show(name,{pinned=false,morphFrom=null,morphFromRadius=7}={}){
     if(disposed||!node?.isConnected||changingCards||usageDashboard?.isOpen||node.dataset.layout==='blocked')return;
@@ -694,6 +726,7 @@ module.exports = function installAgPulseInlineWidget() {
   function position(){
     positionGuide();
     positionMini();
+    positionAnchorPill();
     if(!cardName)return;
     const button=root.querySelector(`[data-card="${cardName}"]`),card=$(`${cardName}-card`);
     if(!button||!card)return;
@@ -709,9 +742,62 @@ module.exports = function installAgPulseInlineWidget() {
     const maxH=Math.max(80,useAbove?roomAbove:roomBelow);
     style(card,'max-height',`${maxH}px`);
     style(card,'overflow-x','hidden');
-    style(card,'overflow-y',height>maxH+1?'auto':'hidden');
-    style(card,'top',`${Math.max(12,useAbove?rect.top-card.offsetHeight-9:rect.bottom+9)}px`);
+    if(!workPanelAnim||cardName!=='speed'){
+      style(card,'overflow-y',height>maxH+1?'auto':'hidden');
+    }
+    if(useAbove){
+      style(card,'top','auto');
+      style(card,'bottom',`${Math.max(12,Math.round(window.innerHeight-rect.top+9))}px`);
+    }else{
+      style(card,'bottom','auto');
+      style(card,'top',`${Math.max(12,Math.round(rect.bottom+9))}px`);
+    }
     attribute(card,'data-side',useAbove?'above':'below');
+  }
+  function positionAnchorPill(){
+    const pill=$('live-anchor-pill');
+    if(!pill)return;
+    const speed=data?.speed,lt=speed?.liveTiming,act=speed?.liveActivity;
+    const active=Boolean(lt?.isRunning||ttftState.phase==='waiting');
+    const visible=!disposed&&!cardName&&!usageDashboard?.isOpen&&active&&node?.isConnected&&node.dataset.layout==='ready'&&node.style.visibility!=='hidden'&&!document.hidden;
+    const hostEl=visible?findHostWorkingEl():null;
+    if(!visible||!hostEl){cardVisibility(pill,false);return;}
+    cardVisibility(pill,true);
+    const hr=hostEl.getBoundingClientRect();
+    const pw=pill.offsetWidth||160,ph=pill.offsetHeight||24;
+    const left=Math.max(12,Math.min(window.innerWidth-pw-12,hr.right+8));
+    const top=Math.max(10,Math.min(window.innerHeight-ph-12,hr.top+(hr.height-ph)/2));
+    style(pill,'left',`${Math.round(left)}px`);
+    style(pill,'top',`${Math.round(top)}px`);
+    if(act?.stage||ttftState.phase==='waiting')attribute(pill,'data-stage',act?.stage||'wait');
+  }
+  function findHostWorkingEl(){
+    const cbox=composer?.box?.isConnected?composer.box:(composer?.row?.parentElement?.isConnected?composer.row.parentElement:composer?.row);
+    if(!cbox?.isConnected)return null;
+    const boxRect=cbox.getBoundingClientRect();
+    if(boxRect.top<=40)return null;
+    let scope=cbox.closest('[data-cascade-id],[data-testid="conversation-view"],[data-testid="subagent-tab-conversation"],[data-testid="side-question-tab-conversation"],[role="main"],main');
+    if(!scope){
+      for(let i=0,p=cbox.parentElement;i<5&&p&&p!==document.body;i++,p=p.parentElement){
+        if(p.getBoundingClientRect().height>=240){scope=p;break;}
+      }
+      scope=scope||cbox.parentElement||composer.row?.parentElement?.parentElement;
+    }
+    if(!scope||!scope.isConnected)return null;
+    let match=null,bestTop=-1;
+    for(const el of scope.querySelectorAll('span,div,p,button')){
+      if(el===node||node?.contains(el)||cbox.contains(el)||el.contains(cbox))continue;
+      if(el.children.length>3)continue;
+      const txt=(el.textContent||'').trim();
+      if(!txt||txt.length>48||!HOST_STATUS_RE.test(txt))continue;
+      const r=el.getBoundingClientRect();
+      if(r.width<=0||r.width>300||r.height<=0||r.height>42)continue;
+      if(r.top<16||r.bottom>boxRect.top+6)continue;
+      if(el.closest('[hidden],[inert],[role="dialog"],[role="menu"],[data-ag-pulse-quota-ext]'))continue;
+      if(getComputedStyle(el).visibility==='hidden')continue;
+      if(r.top>bestTop||(r.top===bestTop&&(!match||el.contains(match)===false&&match.contains(el)))){bestTop=r.top;match=el;}
+    }
+    return match;
   }
   function positionGuide(){
     const tip=$('language-guide'),button=root?.querySelector('[data-card="context"]');
@@ -726,13 +812,13 @@ module.exports = function installAgPulseInlineWidget() {
     style(tip,'top',`${Math.max(12,useAbove?rect.top-tip.offsetHeight-10:rect.bottom+10)}px`);
     attribute(tip,'data-side',useAbove?'above':'below');
   }
-  function updateGuide(){
+  function updateGuide({immediate=false}={}){
     const tip=$('language-guide');if(!tip)return;
-    const visible=!disposed&&guideReady&&!guideDismissed&&!guideOpened&&!cardName&&!miniName&&node?.isConnected&&['main','ide'].includes(composer?.kind)&&node.dataset.layout==='ready'&&node.style.visibility!=='hidden';
+    const visible=!disposed&&guideReady&&!guideDismissed&&!guideOpened&&!cardName&&!miniName&&!usageDashboard?.isOpen&&node?.isConnected&&['main','ide'].includes(composer?.kind)&&node.dataset.layout==='ready'&&node.style.visibility!=='hidden';
     const entering=visible&&tip.hidden;
     const leaving=!visible&&!tip.hidden;
     const button=root.querySelector('[data-card="context"]');
-    if(leaving)playExitGhost(tip,popoverFrames(tip,button,12,'close'),{duration:POPOVER_MS,easing:MOTION_EASE});
+    if(leaving&&!immediate&&node?.isConnected)playExitGhost(tip,popoverFrames(tip,button,12,'close'),{duration:POPOVER_MS,easing:MOTION_EASE});
     cardVisibility(tip,visible);
     if(visible)button.setAttribute('aria-describedby','language-guide');else button.removeAttribute('aria-describedby');
     text('guide-save-note',guideError?'Could not save. Please retry. / 未能保存，请重试。':'');
@@ -843,7 +929,7 @@ module.exports = function installAgPulseInlineWidget() {
     root=node.attachShadow({mode:'open'});
     setMarkup(root,`<style>${theme.shadowCss()}
       :host{color-scheme:var(--pulse-scheme);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--pulse-foreground);font-size:11px}*{box-sizing:border-box}button,select{font:inherit}button{cursor:pointer}svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;flex:none}button:focus-visible,select:focus-visible{outline:2px solid var(--pulse-accent);outline-offset:2px}
-      .bar{display:flex;justify-content:flex-start;width:100%;align-items:center;gap:7px;min-height:28px;padding:2px 0}.chip{display:flex;align-items:center;gap:6px;color:var(--pulse-chip);background:none;border:0;border-radius:5px;padding:3px 6px;white-space:nowrap;line-height:18px}.chip:hover,.chip[aria-expanded=true]{background:var(--pulse-hover);color:var(--pulse-hover-text)}.chip strong{font-weight:500;font-variant-numeric:tabular-nums}.dim{color:var(--pulse-muted)}.countdown{font-size:10px;font-variant-numeric:tabular-nums}.dot{width:4px;height:4px;background:var(--pulse-dot);border-radius:50%;flex:none}.dot.live{background:var(--pulse-success)}.dot.stale{background:var(--pulse-warning)}.group{color:var(--pulse-muted);font-size:10px;margin-right:1px}.card{position:fixed;inset:auto;margin:0;z-index:2147483000;padding:13px 14px 11px;border-radius:13px;background:linear-gradient(145deg,var(--pulse-card),var(--pulse-card-end));box-shadow:0 8px 32px var(--pulse-shadow);border:1px solid var(--pulse-border);color:var(--pulse-foreground);font-size:12px}.card::backdrop{background:transparent;pointer-events:none}.card[hidden]{display:none}dl>[hidden]{display:none}.heading{display:flex;align-items:center;justify-content:space-between;padding-bottom:10px;margin-bottom:9px;border-bottom:1px solid var(--pulse-separator);font-weight:600}.heading span{display:flex;align-items:center;gap:7px}.tag{font-size:10px;font-weight:400;color:var(--pulse-muted)}dl{margin:0}dl div{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:8px 0}dt{color:var(--pulse-label);font-size:11px}dd{margin:0;font-size:11px;font-variant-numeric:tabular-nums;text-align:right}.emphasis dd{font-weight:600;color:var(--pulse-emphasis)}.footnote{font-size:10px;color:var(--pulse-subtle);line-height:1.6;margin:10px 0 0}.footnote:empty{display:none}.balance{display:flex;align-items:baseline;gap:8px;margin:12px 0}.balance strong{font-size:27px;font-weight:550;letter-spacing:-.6px;font-variant-numeric:tabular-nums}.balance span{color:var(--pulse-muted);font-size:11px}.track{height:4px;border-radius:3px;background:var(--pulse-track);margin:12px 0 14px;overflow:hidden}.track i{height:100%;display:block;background:var(--pulse-accent);width:0}select{color:var(--pulse-control-text);background:var(--pulse-control);border:0;border-radius:4px;font-size:10px;padding:3px 5px;max-width:120px}.toolbar{display:flex;align-items:center;gap:7px}.refresh{color:var(--pulse-muted);border:0;background:transparent;padding:0 3px;font-size:14px}.reset{color:var(--pulse-emphasis)}.rounds,.group,.dot.live{display:none}.chip[hidden]{display:none}.toolbar{position:relative}.group-trigger{color:var(--pulse-control-text);background:var(--pulse-control);border:0;border-radius:5px;font-size:10px;padding:4px 7px;white-space:nowrap}.group-menu{position:absolute;top:calc(100% + 5px);right:22px;min-width:132px;padding:4px;background:var(--pulse-menu);border:1px solid var(--pulse-border);border-radius:7px;box-shadow:0 6px 20px var(--pulse-shadow);z-index:10}.group-menu[hidden]{display:none}.group-menu button{display:block;width:100%;padding:7px 9px;border:0;border-radius:4px;background:none;color:var(--pulse-foreground);text-align:left;white-space:nowrap}.group-menu button:hover,.group-menu button[aria-selected=true]{background:var(--pulse-selected)}.chip{padding:2px 4px;font-size:10px;gap:4px;min-width:0}.bar{gap:3px}.language-button{border:0;background:none;color:var(--pulse-muted);border-radius:4px;font-size:9px;padding:3px 4px;margin-left:auto;cursor:pointer;flex:none}.language-button:hover{color:var(--pulse-hover-text);background:var(--pulse-hover)}:host(.compact) .countdown{display:none}:host(.narrow) .cache-total{display:none}:host(.narrow) [data-card="cache"] .dim,:host(.narrow) [data-card="cache"] .chip-sep{display:none}.chip-sep{width:1px;height:10px;background:var(--pulse-separator);display:inline-block;flex:none}:host(.narrow) .chip svg{display:none}:host(.narrow) .chip{padding:2px 3px;font-size:9px}:host(.narrow) .bar{gap:0}
+      .bar{display:flex;justify-content:flex-start;width:100%;align-items:center;gap:7px;min-height:28px;padding:2px 0}.chip{display:flex;align-items:center;gap:6px;color:var(--pulse-chip);background:none;border:0;border-radius:5px;padding:3px 6px;white-space:nowrap;line-height:18px}.chip:hover,.chip[aria-expanded=true]{background:var(--pulse-hover);color:var(--pulse-hover-text)}.chip strong{font-weight:500;font-variant-numeric:tabular-nums}.dim{color:var(--pulse-muted)}.countdown{font-size:10px;font-variant-numeric:tabular-nums}.dot{width:4px;height:4px;background:var(--pulse-dot);border-radius:50%;flex:none}.dot.live{background:var(--pulse-success)}.dot.stale{background:var(--pulse-warning)}.group{color:var(--pulse-muted);font-size:10px;margin-right:1px}.card{position:fixed;inset:auto;margin:0;z-index:2147483000;padding:13px 14px 11px;border-radius:13px;background:linear-gradient(145deg,var(--pulse-card),var(--pulse-card-end));box-shadow:0 8px 32px var(--pulse-shadow);border:1px solid var(--pulse-border);color:var(--pulse-foreground);font-size:12px}.card::backdrop{background:transparent;pointer-events:none}.card[hidden]{display:none}dl>[hidden]{display:none}.heading{display:flex;align-items:center;justify-content:space-between;padding-bottom:10px;margin-bottom:9px;border-bottom:1px solid var(--pulse-separator);font-weight:600}.heading span{display:flex;align-items:center;gap:7px}.tag{font-size:10px;font-weight:400;color:var(--pulse-muted)}dl{margin:0}dl div{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:8px 0}dt{color:var(--pulse-label);font-size:11px}dd{margin:0;font-size:11px;font-variant-numeric:tabular-nums;text-align:right}.emphasis dd{font-weight:600;color:var(--pulse-emphasis)}.footnote{font-size:10px;color:var(--pulse-subtle);line-height:1.6;margin:10px 0 0}.footnote:empty{display:none}.balance{display:flex;align-items:baseline;gap:8px;margin:12px 0}.balance strong{font-size:27px;font-weight:550;letter-spacing:-.6px;font-variant-numeric:tabular-nums}.balance span{color:var(--pulse-muted);font-size:11px}.track{height:4px;border-radius:3px;background:var(--pulse-track);margin:12px 0 14px;overflow:hidden}.track i{height:100%;display:block;background:var(--pulse-accent);width:0}select{color:var(--pulse-control-text);background:var(--pulse-control);border:0;border-radius:4px;font-size:10px;padding:3px 5px;max-width:120px}.toolbar{display:flex;align-items:center;gap:7px}.refresh{color:var(--pulse-muted);border:0;background:transparent;padding:0 3px;font-size:14px}.reset{color:var(--pulse-emphasis)}.rounds,.group,.dot{display:none}.chip[hidden]{display:none}.toolbar{position:relative}.group-trigger{color:var(--pulse-control-text);background:var(--pulse-control);border:0;border-radius:5px;font-size:10px;padding:4px 7px;white-space:nowrap}.group-menu{position:absolute;top:calc(100% + 5px);right:22px;min-width:132px;padding:4px;background:var(--pulse-menu);border:1px solid var(--pulse-border);border-radius:7px;box-shadow:0 6px 20px var(--pulse-shadow);z-index:10}.group-menu[hidden]{display:none}.group-menu button{display:block;width:100%;padding:7px 9px;border:0;border-radius:4px;background:none;color:var(--pulse-foreground);text-align:left;white-space:nowrap}.group-menu button:hover,.group-menu button[aria-selected=true]{background:var(--pulse-selected)}.chip{padding:2px 4px;font-size:10px;gap:4px;min-width:0}.bar{gap:3px}.language-button{border:0;background:none;color:var(--pulse-muted);border-radius:4px;font-size:9px;padding:3px 4px;margin-left:auto;cursor:pointer;flex:none}.language-button:hover{color:var(--pulse-hover-text);background:var(--pulse-hover)}:host(.compact) .countdown{display:none}:host(.narrow) .cache-total{display:none}:host(.narrow) [data-card="cache"] .dim,:host(.narrow) [data-card="cache"] .chip-sep{display:none}.chip-sep{width:1px;height:10px;background:var(--pulse-separator);display:inline-block;flex:none}:host(.narrow) .chip svg{display:none}:host(.narrow) .chip{padding:2px 3px;font-size:9px}:host(.narrow) .bar{gap:0}
 
     :host([data-layout=blocked]){visibility:hidden!important;pointer-events:none!important}.bar{overflow:clip;min-width:0;max-width:100%}
     :host(.native-no-room){flex:0 0 0px!important;width:0!important;max-width:0!important;margin:0!important}
@@ -856,14 +942,15 @@ module.exports = function installAgPulseInlineWidget() {
     .refresh{display:inline-grid;place-items:center}.refresh[aria-busy=true]{color:var(--pulse-emphasis);cursor:wait}.refresh[aria-busy=true] svg{animation:pulse-refresh-spin 1s linear infinite;transform-origin:center}
     @keyframes pulse-refresh-spin{to{transform:rotate(360deg)}}
     @media(prefers-reduced-motion:reduce){.refresh[aria-busy=true] svg{animation:none;opacity:.65}}
-    </style><div class="bar" data-i18n-aria="strip" aria-label="Dashboard statistics">
+    </style><svg class="odo-filters" aria-hidden="true"><defs><filter id="ag-smear-soft" x="-10%" y="-60%" width="120%" height="220%"><feGaussianBlur in="SourceGraphic" stdDeviation="0 2.4"/></filter><filter id="ag-smear-fast" x="-10%" y="-60%" width="120%" height="220%"><feGaussianBlur in="SourceGraphic" stdDeviation="0 4.6"/></filter></defs></svg><div class="bar" data-i18n-aria="strip" aria-label="Dashboard statistics">
       <span class="dot" id="dot" title="Connecting"></span>
-      <button class="chip" data-card="speed" data-i18n-aria="session" hidden aria-controls="speed-card" aria-expanded="false">${svg('speed')}<span class="rounds dim" id="rounds"></span><strong id="tps">—</strong><span>tok/s</span></button>
+      <button class="chip" data-card="speed" data-mode="tps" data-stage="" data-i18n-aria="session" hidden aria-controls="speed-card" aria-expanded="false"><svg class="speed-gauge" viewBox="0 0 16 16" aria-hidden="true"><circle class="gauge-ring" cx="8" cy="8" r="5.6" pathLength="100"/><line class="gauge-hand-hour" x1="8" y1="8" x2="8" y2="5.1"/><line class="gauge-hand-main" x1="8" y1="8" x2="8" y2="3.6"/><circle class="gauge-pivot" cx="8" cy="8" r="0.75"/></svg><span class="rounds dim" id="rounds"></span><span class="speed-readout" id="speed-readout" data-mode="tps"><strong class="tps-wrap" id="tps-wrap"><span class="tps-sr" id="tps">—</span><span class="tps-odo" id="tps-odo" aria-hidden="true"></span></strong><span class="unit-reel" id="speed-unit-reel" data-mode="tps"><span class="unit-track" id="speed-unit-track"><span class="unit-face">tok/s</span><span class="unit-face">s</span></span></span></span></button>
       <button class="chip" data-card="cache" data-i18n-aria="cacheTitle" hidden aria-controls="cache-card" aria-expanded="false">${svg('cache')}<span class="cache-total" id="cache-total">—</span><i class="chip-sep" aria-hidden="true"></i><span data-i18n="cache">Cache hit</span><strong id="cache-rate">—</strong></button>
       <button class="chip" data-card="context" data-i18n-aria="context" hidden aria-controls="context-card" aria-expanded="false"><span class="context-ring" id="context-ring" aria-hidden="true"></span><span class="context-label" data-i18n="contextShort">Ctx</span><strong id="context-percent">—</strong></button>
-    </div><div class="exit-stage" id="exit-stage" hidden></div><div class="mini-card" id="speed-mini" role="tooltip" hidden>
+    </div><button type="button" class="live-anchor-pill" id="live-anchor-pill" data-stage="" hidden><i class="live-dot" aria-hidden="true"></i><span class="live-anchor-text" id="live-anchor-text"></span></button><div class="exit-stage" id="exit-stage" hidden></div><div class="mini-card" id="speed-mini" role="tooltip" hidden>
       <div class="mini-head"><strong id="mini-speed-tps">—</strong><span id="mini-speed-avg"></span></div>
       <div class="mini-sub" id="mini-speed-row"><i class="live-dot" aria-hidden="true"></i><span id="mini-speed-times">—</span></div>
+      <div class="mini-sub mini-speed-live" id="mini-speed-live" data-stage="" hidden></div>
     </div><div class="mini-card" id="cache-mini" role="tooltip" hidden>
       <div class="mini-head"><strong id="mini-cache-main">—</strong><span id="mini-cache-meta"></span></div>
       <div class="mini-sub"><span id="mini-cache-sub">—</span></div>
@@ -884,8 +971,24 @@ module.exports = function installAgPulseInlineWidget() {
         <div class="speed-grid">
           <div class="metric-cell" id="model-time-cell"><span class="cell-label"><i class="live-dot" aria-hidden="true"></i><span data-i18n="modelTime">${t('modelTime')}</span></span><strong id="model-time">—</strong></div>
           <div class="metric-cell" id="tool-time-cell"><span class="cell-label"><i class="live-dot" aria-hidden="true"></i><span data-i18n="toolTime">${t('toolTime')}</span></span><strong id="tool-time">—</strong></div>
-          <div class="metric-cell"><span class="cell-label" data-i18n="ttft">${t('ttft')}</span><strong id="ttft">—</strong></div>
+          <div class="metric-cell" id="ttft-cell"><span class="cell-label"><i class="live-dot" aria-hidden="true"></i><span id="ttft-label" data-i18n="ttft">${t('ttft')}</span></span><strong id="ttft">—</strong></div>
           <div class="metric-cell"><span class="cell-label" data-i18n="tpsLastSession">${t('tpsLastSession')}</span><strong id="tps-last-avg">—</strong></div>
+        </div>
+        <div class="work-section" id="work-section" data-stage="">
+          <div class="work-trace-box" id="work-trace-box" hidden>
+            <div class="work-trace-head"><span data-i18n="workTraceTitle">${t('workTraceTitle')}</span><span class="work-prev-fail" id="work-prev-fail" hidden></span></div>
+            <div class="work-trace-list" id="work-trace-list"></div>
+          </div>
+          <div class="work-panel" id="work-panel" data-open="${workExpanded}" aria-hidden="${!workExpanded}">
+            <div class="work-panel-inner" id="work-panel-inner">
+              <div class="work-rows" id="work-rows"></div>
+              <div class="seg-track work-track" id="work-track"></div>
+            </div>
+          </div>
+          <button type="button" class="work-toggle" id="work-toggle" aria-expanded="${workExpanded}" aria-controls="work-panel">
+            <span class="work-toggle-left"><i class="live-dot" id="work-live-dot" aria-hidden="true"></i><span class="work-stage" id="work-stage" data-i18n="workDetails">${t('workDetails')}</span></span>
+            <span class="work-toggle-right"><span class="work-decode" id="work-decode-tag"></span><svg class="work-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 9.8 8 6.2l3.5 3.6"/></svg></span>
+          </button>
         </div>
         <p class="footnote" id="rate-note"></p>
       </div>
@@ -960,16 +1063,110 @@ module.exports = function installAgPulseInlineWidget() {
       .sample-pill:active::before{transform:scale(.92);transition-duration:75ms}
       .tps-chart-box{position:relative;margin:2px 0 10px;padding:6px 8px 5px;border-radius:8px;background:var(--pulse-control);border:1px solid var(--pulse-separator)}
       .tps-chart-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:9px;color:var(--pulse-muted);font-variant-numeric:tabular-nums;margin-bottom:4px;min-height:13px}
-      .tps-hover-readout{color:var(--pulse-emphasis);font-weight:600}
+      .tps-hover-readout{color:var(--pulse-emphasis);font-weight:600;transition:background-color 180ms ease,color 180ms ease}
+      .tps-hover-readout[data-ttft="1"]{padding:1px 6px;border-radius:999px;background:color-mix(in srgb,var(--pulse-accent) 15%,transparent);color:var(--pulse-accent)}
       .tps-chart-svg{display:block;width:100%;height:86px;overflow:visible;cursor:crosshair}
       .tps-chart-empty{position:absolute;inset:20px 8px 6px;display:grid;place-items:center;font-size:10px;color:var(--pulse-muted);pointer-events:none}.tps-chart-empty[hidden]{display:none}
       .speed-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-      .metric-cell{display:flex;flex-direction:column;gap:3px;padding:7px 9px;border-radius:7px;background:var(--pulse-control);border:1px solid var(--pulse-separator);min-width:0}
+      .metric-cell{display:flex;flex-direction:column;gap:3px;padding:7px 9px;border-radius:7px;background:var(--pulse-control);border:1px solid var(--pulse-separator);min-width:0;transition:border-color 200ms ease,background-color 200ms ease,box-shadow 200ms ease}
       .cell-label{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--pulse-label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .metric-cell strong{font-size:12px;font-weight:600;color:var(--pulse-foreground);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .live-dot{display:none;width:6px;height:6px;border-radius:50%;background:var(--pulse-success);flex:none}
       .metric-cell.live-active{border-color:color-mix(in srgb,var(--pulse-success) 45%,var(--pulse-separator))}
       .metric-cell.live-active .live-dot{display:inline-block;animation:pulse-live-dot 1.2s ease-in-out infinite}
+      .metric-cell.ttft-waiting{border-color:color-mix(in srgb,var(--pulse-accent) 62%,var(--pulse-separator));background:color-mix(in srgb,var(--pulse-accent) 11%,var(--pulse-control));box-shadow:0 0 0 1px color-mix(in srgb,var(--pulse-accent) 18%,transparent)}
+      .metric-cell.ttft-waiting .cell-label{color:var(--pulse-foreground);font-weight:500}
+      .metric-cell.ttft-waiting strong{color:var(--pulse-emphasis)}
+      .metric-cell.ttft-waiting .live-dot{display:inline-block;background:var(--pulse-accent);animation:pulse-live-dot 1s ease-in-out infinite}
+      .metric-cell.ttft-landed{border-color:color-mix(in srgb,var(--pulse-accent) 38%,var(--pulse-separator));background:color-mix(in srgb,var(--pulse-accent) 6%,var(--pulse-control))}
+      .metric-cell.ttft-landed strong{color:var(--pulse-emphasis)}
+      .work-section{margin-top:8px;padding-top:7px;border-top:1px solid var(--pulse-separator)}
+      .work-toggle{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:space-between;gap:8px;width:calc(100% + 8px);margin:0 -4px;padding:4px 6px;border:0;border-radius:6px;background:transparent;color:var(--pulse-label);font:inherit;font-size:10px;text-align:left;cursor:pointer;transition:color 140ms ease}
+      .work-toggle::before{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--pulse-hover);opacity:0;transform:scale(.97);transition:transform 180ms cubic-bezier(.22,1,.36,1),opacity 140ms ease;z-index:-1;pointer-events:none}
+      .work-toggle:hover{color:var(--pulse-foreground)}.work-toggle:hover::before{opacity:.75;transform:scale(1)}.work-toggle:active::before{transform:scale(.98);transition-duration:75ms}
+      .work-toggle-left{display:flex;align-items:center;gap:5px;min-width:0;flex:1}
+      .work-stage{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+      .work-toggle-right{display:flex;align-items:center;gap:5px;flex:none;color:var(--pulse-muted);font-variant-numeric:tabular-nums}
+      .work-decode{font-size:9px;white-space:nowrap}
+      .work-chevron{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;transition:transform 210ms cubic-bezier(.22,1,.36,1)}
+      .work-toggle[aria-expanded="true"] .work-chevron{transform:rotate(180deg)}
+      .work-section[data-stage]:not([data-stage=""]) #work-live-dot{display:inline-block;animation:pulse-live-dot 1.1s ease-in-out infinite}
+      .work-section[data-stage="wait"] #work-live-dot{background:var(--pulse-accent)}
+      .work-section[data-stage="retry"] #work-live-dot{background:var(--pulse-warning)}
+      .work-section[data-stage="retry"] .work-stage{color:var(--pulse-warning);font-weight:600}
+      .work-section[data-stage="wait"] .work-stage{color:var(--pulse-emphasis)}
+      .work-panel{overflow:hidden;will-change:height,opacity}
+      .work-panel[data-open="false"]{height:0;opacity:0}
+      .work-panel-inner{padding:2px 0 8px}
+      .work-track{margin:8px 0 2px;height:7px;border-radius:5px;gap:2px;overflow:visible}
+      .work-track>i{cursor:pointer;border-radius:2px;transition:opacity 150ms ease,transform 170ms cubic-bezier(.22,1,.36,1),filter 150ms ease}
+      .work-track>i:first-child{border-radius:5px 2px 2px 5px}.work-track>i:last-child{border-radius:2px 5px 5px 2px}.work-track>i:only-child{border-radius:5px}
+      .work-rows{display:flex;flex-direction:column;gap:2px}
+      .work-row{display:grid;grid-template-columns:7px minmax(0,1fr) auto auto auto;align-items:center;gap:6px;font-size:10px;line-height:15px;padding:2.5px 6px;margin:0;border-radius:5px;cursor:pointer;transition:opacity 150ms ease,background-color 150ms ease}
+      .work-row[data-active="1"] .work-name{color:var(--pulse-foreground);font-weight:600}
+      .work-row[data-phase="retry"] .work-name{color:var(--pulse-warning)}
+      .work-swatch{width:6px;height:6px;border-radius:2px;flex:none;transition:transform 160ms cubic-bezier(.22,1,.36,1)}
+      .work-name{color:var(--pulse-label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .work-cnt{color:var(--pulse-muted);font-variant-numeric:tabular-nums;font-size:9px;text-align:right}
+      .work-sec{color:var(--pulse-foreground);font-variant-numeric:tabular-nums;font-weight:500;text-align:right;min-width:44px}
+      .work-pct{color:var(--pulse-muted);font-variant-numeric:tabular-nums;font-size:9.5px;min-width:30px;text-align:right}
+      .work-panel[data-hover-phase]:not([data-hover-phase=""]) .work-row:not([data-hovered="1"]){opacity:.34}
+      .work-panel[data-hover-phase]:not([data-hover-phase=""]) .work-track>i:not([data-hovered="1"]){opacity:.28}
+      .work-track>i[data-hovered="1"]{opacity:1;transform:scaleY(1.38);filter:brightness(1.14)}
+      .work-row[data-hovered="1"]{opacity:1;background:color-mix(in srgb,var(--pulse-hover) 92%,transparent)}
+      .work-row[data-hovered="1"] .work-swatch{transform:scale(1.25)}
+      .work-row[data-hovered="1"] .work-name{color:var(--pulse-foreground);font-weight:650}
+      .work-row[data-hovered="1"] .work-sec,.work-row[data-hovered="1"] .work-pct{color:var(--pulse-emphasis);font-weight:650}
+      .speed-gauge{width:13px;height:13px;overflow:visible;flex:none}
+      .gauge-ring{fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;transform-origin:8px 8px;transform:rotate(148deg);stroke-dasharray:68 100;transition:stroke-dasharray 420ms cubic-bezier(.22,1,.36,1)}
+      [data-card="speed"][data-mode="ttft"] .gauge-ring{stroke-dasharray:100 100}
+      .gauge-hand-main{stroke:currentColor;stroke-width:1.25;stroke-linecap:round;transform-origin:8px 8px;transform:rotate(36deg);transition:transform 380ms cubic-bezier(.22,1,.36,1)}
+      [data-card="speed"][data-mode="ttft"] .gauge-hand-main{animation:pulse-clock-minute 2.4s linear infinite}
+      .gauge-hand-hour{stroke:currentColor;stroke-width:1.25;stroke-linecap:round;transform-origin:8px 8px;transform:rotate(36deg) scaleY(.45);opacity:0;transition:opacity 280ms ease,transform 380ms cubic-bezier(.22,1,.36,1)}
+      [data-card="speed"][data-mode="ttft"] .gauge-hand-hour{opacity:.9;animation:pulse-clock-hour 14.4s linear infinite}
+      .gauge-pivot{fill:currentColor;stroke:none;opacity:0;transition:opacity 280ms ease}
+      [data-card="speed"][data-mode="ttft"] .gauge-pivot{opacity:1}
+      [data-card="speed"][data-mode="ttft"]{color:var(--pulse-accent)}
+      [data-card="speed"][data-mode="ttft"][data-stage="retry"]{color:var(--pulse-warning)}
+      @keyframes pulse-clock-minute{from{transform:rotate(36deg)}to{transform:rotate(396deg)}}
+      @keyframes pulse-clock-hour{from{transform:rotate(36deg) scaleY(1)}to{transform:rotate(396deg) scaleY(1)}}
+      .odo-filters{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+      .speed-readout{display:inline-flex;align-items:center;gap:2.5px;transition:gap 250ms cubic-bezier(.16,1,.3,1)}
+      .speed-readout[data-mode="ttft"]{gap:.5px}
+      .tps-wrap{position:relative;display:inline-block;font-weight:500;font-variant-numeric:tabular-nums;height:18px;line-height:18px}
+      .tps-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;pointer-events:none}
+      .tps-odo{display:inline-flex;align-items:center;height:18px;line-height:18px;overflow:hidden}
+      .odo-col{display:block;height:18px;line-height:18px;overflow:hidden;transition:width 240ms cubic-bezier(.16,1,.3,1),opacity 180ms ease-out}
+      .odo-digit{width:1ch}.odo-sep{width:auto;text-align:center}.odo-dash{width:1em;text-align:center}
+      .odo-col.odo-leaving{width:0!important;opacity:0}
+      .odo-strip{display:block;position:relative;top:0}
+      .odo-strip>i{font-style:normal;display:block;height:18px;line-height:18px;text-align:center}
+      .unit-reel{display:block;height:18px;line-height:18px;overflow:hidden;width:2.35em;transition:width 250ms cubic-bezier(.16,1,.3,1)}
+      .unit-reel[data-mode="ttft"]{width:.62em}
+      .unit-track{display:block;position:relative;top:0}
+      .unit-reel[data-mode="ttft"] .unit-track{top:-18px}
+      .unit-face{display:block;height:18px;line-height:18px;white-space:nowrap}
+      .live-anchor-pill{position:fixed;inset:auto;margin:0;z-index:2147483000;display:inline-flex;align-items:center;gap:5px;max-width:min(360px,calc(100vw - 24px));padding:3px 8px;border-radius:999px;border:1px solid var(--pulse-border);background:color-mix(in srgb,var(--pulse-card) 92%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 2px 10px var(--pulse-shadow);color:var(--pulse-foreground);font:inherit;font-size:10.5px;line-height:15px;cursor:pointer}
+      .live-anchor-pill[hidden]{display:none}.live-anchor-pill::backdrop{background:transparent;pointer-events:none}
+      .live-anchor-pill .live-dot{display:inline-block;width:6px;height:6px;animation:pulse-live-dot 1.1s ease-in-out infinite}
+      .live-anchor-pill[data-stage="wait"] .live-dot,.live-anchor-pill[data-stage="compacting"] .live-dot{background:var(--pulse-accent)}
+      .live-anchor-pill[data-stage="retry"]{border-color:color-mix(in srgb,var(--pulse-warning) 55%,var(--pulse-border));color:var(--pulse-warning)}
+      .live-anchor-pill[data-stage="retry"] .live-dot{background:var(--pulse-warning)}
+      .live-anchor-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+      .mini-speed-live{color:var(--pulse-emphasis);margin-top:2px}.mini-speed-live[hidden]{display:none}.mini-speed-live[data-stage="retry"]{color:var(--pulse-warning)}
+      .work-trace-box{margin:0 0 6px;padding:6px 8px;border-radius:7px;background:color-mix(in srgb,var(--pulse-control) 75%,transparent);border:1px solid var(--pulse-separator)}
+      .work-trace-box[hidden]{display:none}
+      .work-trace-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:9.5px;color:var(--pulse-muted);margin-bottom:4px;font-weight:600}
+      .work-prev-fail{color:var(--pulse-warning);font-weight:500;font-size:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.work-prev-fail[hidden]{display:none}
+      .work-trace-list{display:flex;flex-direction:column;gap:3px;max-height:112px;overflow-y:auto;scrollbar-width:thin}
+      .trace-row{display:grid;grid-template-columns:8px minmax(0,1fr) auto;align-items:center;gap:6px;font-size:10px;line-height:14px;color:var(--pulse-label)}
+      .trace-dot{width:5px;height:5px;border-radius:50%;background:var(--pulse-muted);opacity:.65}
+      .trace-row[data-status="running"] .trace-dot{background:var(--pulse-success);opacity:1;animation:pulse-live-dot 1s ease-in-out infinite}
+      .trace-row[data-status="error"] .trace-dot,.trace-row[data-stage="retry"] .trace-dot{background:var(--pulse-warning);opacity:1}
+      .trace-row[data-status="error"] .trace-lbl,.trace-row[data-stage="retry"] .trace-lbl{color:var(--pulse-warning);font-weight:500}
+      .trace-row[data-status="running"] .trace-lbl{color:var(--pulse-foreground);font-weight:600}
+      .trace-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .trace-dur{color:var(--pulse-muted);font-variant-numeric:tabular-nums;font-size:9.5px;white-space:nowrap}
       @keyframes pulse-live-dot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.75)}}
       .ctx-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:2px 0 8px}.ctx-top strong{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}.ctx-top span{font-size:11px;color:var(--pulse-label);font-variant-numeric:tabular-nums}
       .seg-track{display:flex;gap:1.5px;height:6px;border-radius:4px;background:var(--pulse-track);overflow:hidden;margin:0 0 10px}
@@ -1003,7 +1200,7 @@ module.exports = function installAgPulseInlineWidget() {
       .refresh:hover:not([aria-busy=true]) svg{transform:scale(1.12)}
       .refresh:active:not([aria-busy=true]) svg{transform:scale(.9);transition-duration:75ms}
       .ide-quota-wrap[hidden]{display:none}
-      @media(prefers-reduced-motion:reduce){.chip::before,.chip svg,.chip .context-ring,.sample-pill::before,.update-btn::before,.language-options .language-button::before,.language-guide button::before,#guide-open svg,.refresh svg{transition:none}}
+      @media(prefers-reduced-motion:reduce){.chip::before,.chip svg,.chip .context-ring,.sample-pill::before,.update-btn::before,.language-options .language-button::before,.language-guide button::before,#guide-open svg,.refresh svg,.work-toggle::before,.work-chevron,.work-panel,.work-panel-inner,.work-row,.work-track>i,.gauge-ring,.gauge-hand-main,.gauge-hand-hour,.unit-reel,.unit-track,.odo-col,.odo-strip{transition:none}[data-card="speed"][data-mode="ttft"] .gauge-hand-main,[data-card="speed"][data-mode="ttft"] .gauge-hand-hour{animation:none}}
     `;root.append(guideStyle);
     const runUpdateAction=async payload=>{
       if(!host()?.runUpdate)return;
@@ -1029,6 +1226,7 @@ module.exports = function installAgPulseInlineWidget() {
     if(typeof HTMLElement.prototype.showPopover==='function'){
       for(const card of root.querySelectorAll('.card:not([data-exit-ghost]),.mini-card:not([data-exit-ghost])'))card.setAttribute('popover','manual');
       $('exit-stage')?.setAttribute('popover','manual');
+      $('live-anchor-pill')?.setAttribute('popover','manual');
     }
     if(typeof guide.showPopover==='function')guide.setAttribute('popover','manual');
     themeController=theme.attach(node,{embedded:true});
@@ -1043,6 +1241,31 @@ module.exports = function installAgPulseInlineWidget() {
         for(const p of root.querySelectorAll('.sample-pill'))p.setAttribute('aria-pressed',String(Number(p.dataset.sampleMs)===ms));
         restartSampleTimer();
         renderTpsChart();
+      });
+    }
+    const workToggle=$('work-toggle'),workPanel=$('work-panel');
+    if(workToggle&&workPanel){
+      setWorkPanelState(workExpanded,{immediate:true});
+      workToggle.addEventListener('click',()=>setWorkPanelState(!workExpanded));
+      const bindPhaseHover=container=>{
+        if(!container)return;
+        container.addEventListener('pointerover',e=>{
+          const el=e.target?.closest?.('[data-phase]');
+          setWorkHoverPhase(el?el.dataset.phase:'');
+        });
+        container.addEventListener('pointerleave',()=>setWorkHoverPhase(''));
+      };
+      bindPhaseHover($('work-track'));
+      bindPhaseHover($('work-rows'));
+    }
+    const anchorPill=$('live-anchor-pill');
+    if(anchorPill){
+      anchorPill.addEventListener('click',e=>{
+        e.stopPropagation();
+        if(!workExpanded)setWorkPanelState(true,{immediate:true});
+        const r=anchorPill.getBoundingClientRect();
+        show('speed',{pinned:true,morphFrom:r.width>0?r:null,morphFromRadius:9});
+        renderWorkBreakdown();
       });
     }
     const chartSvg=$('tps-chart-svg');
@@ -1080,7 +1303,10 @@ module.exports = function installAgPulseInlineWidget() {
     // A host composer may focus its editor on bubbled clicks. Keep plugin
     // controls' mouse actions inside the shadow root while retaining their
     // default focus/click behavior and document-level outside-click dismissal.
-    for(const type of ['pointerdown','mousedown','click'])root.addEventListener(type,event=>event.stopPropagation());
+    for(const type of ['pointerdown','mousedown','click'])root.addEventListener(type,event=>{
+      if(type==='pointerdown'&&groupMenu&&!event.composedPath().some(el=>el===groupMenu||el?.classList?.contains?.('group-trigger')))closeGroup();
+      event.stopPropagation();
+    });
     node.addEventListener('pointerenter',()=>clearTimeout(hoverTimer));node.addEventListener('pointerleave',scheduleHide);
     root.addEventListener('focusout',()=>setTimeout(()=>{if(!cardEngaged())hide();},0));
     for(const button of root.querySelectorAll('.group-trigger'))button.addEventListener('click',()=>{
@@ -1119,6 +1345,7 @@ module.exports = function installAgPulseInlineWidget() {
         const trigger=root.querySelector('[data-card=cache]');
         dissolveActiveCard();
         usageDashboard.open(data?.usage,trigger,null,originRect);
+        updateGuide({immediate:true});
       });
       const estEntry=document.createElement('div');estEntry.id='est-entry';estEntry.hidden=true;
       setMarkup(estEntry,'<button type="button" id="open-estimate"><span id="est-open-label"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button>');
@@ -1136,10 +1363,11 @@ module.exports = function installAgPulseInlineWidget() {
         const trigger=root.querySelector('[data-card=context]');
         dissolveActiveCard();
         usageDashboard.open(data?.usage,trigger,'estimate',originRect);
+        updateGuide({immediate:true});
       });
     }
     localize();
-    render();refresh();
+    render();refresh();syncComposerBusy();
   }
   function liveSecondsValue(base,startedAt){
     const startMs=startedAt?Date.parse(startedAt):NaN;
@@ -1156,64 +1384,560 @@ module.exports = function installAgPulseInlineWidget() {
     if(h>0)return zh?`${h}小时${m}分`:`${h}h ${m}m`;
     return zh?`${m}分${s}秒`:`${m}m ${s}s`;
   }
+  function isRedStopTone(val){
+    if(!val||val==='none'||val==='transparent')return false;
+    const m=String(val).match(/rgba?\(\s*(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)(?:[,/\s]+(\d+(?:\.\d+)?))?\s*\)/i);
+    if(!m)return false;
+    const r=Number(m[1]),g=Number(m[2]),b=Number(m[3]),a=m[4]===undefined?1:Number(m[4]);
+    return a>0.4&&r>=180&&g<=105&&b<=105&&r-g>=85&&r-b>=85;
+  }
+  function isComposerStopVisible(){
+    const scope=composer?.box||composer?.row;
+    if(!scope?.isConnected)return false;
+    const buttons=scope.querySelectorAll('button,[role="button"]');
+    for(const btn of buttons){
+      if(!btn.isConnected||node?.contains(btn)||composer?.branch?.contains(btn))continue;
+      if(btn.closest('[hidden],[inert]')||getComputedStyle(btn).visibility==='hidden')continue;
+      const rect=btn.getBoundingClientRect();
+      if(rect.width<=0||rect.height<=0)continue;
+      if(composer?.box&&btn.closest('[data-testid="agent-input-box"]')&&btn.closest('[data-testid="agent-input-box"]')!==composer.box)continue;
+      const tid=btn.getAttribute('data-testid')||'';
+      const tip=btn.getAttribute('data-tooltip-id')||'';
+      const lbl=(btn.getAttribute('aria-label')||btn.getAttribute('title')||'').trim();
+      if(/(?:^|-)(?:stop|cancel)(?:-|$)|send-button-(?:loading|pending)/i.test(tid))return true;
+      if(/(?:^|-)(?:stop|cancel)(?:-|$)/i.test(tip))return true;
+      if(/^(?:cancel|stop|取消|停止|终止|中断)(?:\b|\s|生成|任务|响应|generation|response|agent|running|$)/i.test(lbl))return true;
+      if(composer?.row?.contains(btn)&&rect.width<=44&&rect.height<=44){
+        const nodes=[btn,...btn.querySelectorAll('*')];
+        for(const el of nodes){
+          const cs=getComputedStyle(el);
+          if(isRedStopTone(cs.backgroundColor)||isRedStopTone(cs.fill)||((el.tagName==='svg'||el.closest('svg'))&&isRedStopTone(cs.color)))return true;
+        }
+      }
+    }
+    return false;
+  }
+  function syncComposerBusy(){
+    if(disposed||!node?.isConnected||!composer)return;
+    const nextBusy=isComposerStopVisible();
+    if(nextBusy===composerBusy)return;
+    composerBusy=nextBusy;
+    const now=Date.now();
+    const cid=lastConversation||data?.speed?.conversationId||'';
+    if(nextBusy){
+      if(ttftState.convo!==cid){
+        ttftState=cid&&ttftStates.has(cid)?{...ttftStates.get(cid)}:blankTtft(cid);
+        if(ttftState.baseReqs<0&&typeof data?.speed?.requests==='number')ttftState.baseReqs=data.speed.requests;
+      }
+      const lt=data?.speed?.liveTiming,ls=data?.speed?.liveStream;
+      if(!lt?.activeToolStartedAt&&!ls?.hasFirstToken&&ttftState.phase!=='waiting'){
+        ttftState.phase='waiting';
+        ttftState.waitKey='optimistic';
+        ttftState.waitStartMs=now;
+        ttftState.holdValue=null;
+        ttftState.holdUntilMs=0;
+        ttftState.optimisticUntilMs=now+20000;
+        if(typeof data?.speed?.requests==='number')ttftState.baseReqs=data.speed.requests;
+        else if(ttftState.baseReqs<0)ttftState.baseReqs=0;
+        rememberTtft(ttftState);
+        updateLiveTiming();
+        renderLiveTpsReadouts();
+        if(cardName==='speed')renderTpsChart();
+      }
+      if(!pending)refresh(false,{sessionOnly:true,forceSession:true});
+    }else{
+      ttftState.optimisticUntilMs=0;
+      if(ttftState.phase==='waiting'&&!data?.speed?.liveTiming?.isRunning){
+        ttftState.phase='idle';
+        ttftState.waitKey='';
+        rememberTtft(ttftState);
+        updateLiveTiming();
+        renderLiveTpsReadouts();
+        if(cardName==='speed')renderTpsChart();
+      }
+      if(!pending)refresh(false,{sessionOnly:true,forceSession:true});
+    }
+  }
+  function syncTtftState(speed){
+    const now=Date.now();
+    const cid=lastConversation||speed?.conversationId||'';
+    if(ttftState.convo!==cid){
+      if(!ttftState.convo&&cid&&ttftState.phase==='waiting'&&composerBusy){
+        ttftState.convo=cid;
+      }else{
+        if(ttftState.convo)rememberTtft(ttftState);
+        ttftState=cid&&ttftStates.has(cid)?{...ttftStates.get(cid)}:blankTtft(cid);
+      }
+    }
+    if(!speed){rememberTtft(ttftState);return;}
+    const lt=speed.liveTiming,ls=speed.liveStream;
+    const reqs=typeof speed.requests==='number'?speed.requests:0;
+    const stopActive=composerBusy||(composer?isComposerStopVisible():false);
+    const provisional=Boolean(speed._cached||speed.speedRefreshing||speed.restoredFromHistory);
+    if(lt?.isRunning&&lt?.waitingFirstToken){
+      const parsed=lt.firstTokenWaitStartedAt?Date.parse(lt.firstTokenWaitStartedAt):NaN;
+      const key=lt.waitingRequestKey||'';
+      if(ttftState.phase!=='waiting'||(key&&ttftState.waitKey&&ttftState.waitKey!=='optimistic'&&key!==ttftState.waitKey)){
+        ttftState.phase='waiting';
+        ttftState.waitKey=key;
+        ttftState.waitStartMs=Number.isFinite(parsed)?Math.min(now,parsed):now;
+        ttftState.holdValue=null;
+        ttftState.holdUntilMs=0;
+        ttftState.optimisticUntilMs=0;
+        ttftState.baseReqs=reqs;
+      }else{
+        if(key)ttftState.waitKey=key;
+        ttftState.optimisticUntilMs=0;
+        if(Number.isFinite(parsed)&&parsed<ttftState.waitStartMs)ttftState.waitStartMs=parsed;
+      }
+      rememberTtft(ttftState);
+      return;
+    }
+    const stepIdx=ls?.hasFirstToken?(ls.stepIndex??-1):-1;
+    const streamTtft=typeof ls?.firstTokenSeconds==='number'&&Number.isFinite(ls.firstTokenSeconds)&&ls.firstTokenSeconds>=0?ls.firstTokenSeconds:null;
+    const latestTtft=typeof speed.latestTtftSeconds==='number'&&Number.isFinite(speed.latestTtftSeconds)&&speed.latestTtftSeconds>=0?speed.latestTtftSeconds:null;
+    if(ttftState.baseReqs<0&&ttftState.phase!=='waiting'){
+      ttftState.baseReqs=reqs;
+      ttftState.lastSeenStepIdx=stepIdx;
+      const streamStartedMs=ls?.startedAt?Date.parse(ls.startedAt):NaN;
+      if(lt?.isRunning&&ls?.hasFirstToken&&streamTtft!==null&&Number.isFinite(streamStartedMs)&&now>=streamStartedMs&&now-streamStartedMs<TTFT_HOLD_MS){
+        ttftState.phase='hold';
+        ttftState.holdValue=streamTtft;
+        ttftState.holdUntilMs=streamStartedMs+TTFT_HOLD_MS;
+      }
+      rememberTtft(ttftState);
+      return;
+    }
+    if(ttftState.phase==='waiting'){
+      if(ls?.hasFirstToken||(ttftState.baseReqs>=0&&reqs>ttftState.baseReqs)){
+        const elapsedSec=Math.max(0.01,(now-ttftState.waitStartMs)/1000);
+        ttftState.phase='hold';
+        ttftState.holdValue=streamTtft??(ttftState.baseReqs>=0&&reqs>ttftState.baseReqs?latestTtft:null)??elapsedSec;
+        ttftState.holdUntilMs=now+TTFT_HOLD_MS;
+        ttftState.optimisticUntilMs=0;
+        if(stepIdx>=0)ttftState.lastSeenStepIdx=stepIdx;
+        ttftState.baseReqs=reqs;
+        rememberTtft(ttftState);
+        return;
+      }
+      if(!provisional&&(lt?.isRunning||!stopActive||now>=(ttftState.optimisticUntilMs||0))){
+        if(!lt?.isRunning&&stopActive&&provisional){rememberTtft(ttftState);return;}
+        ttftState.phase='idle';
+        ttftState.waitKey='';
+        ttftState.optimisticUntilMs=0;
+        ttftState.baseReqs=reqs;
+      }else if(ttftState.baseReqs<0){
+        ttftState.baseReqs=reqs;
+      }
+      rememberTtft(ttftState);
+      return;
+    }
+    if(ttftState.phase==='hold'){
+      if(reqs>ttftState.baseReqs){
+        ttftState.baseReqs=reqs;
+        if(latestTtft!==null)ttftState.holdValue=latestTtft;
+      }else if(streamTtft!==null&&stepIdx===ttftState.lastSeenStepIdx){
+        ttftState.holdValue=streamTtft;
+      }
+      if(stepIdx>=0)ttftState.lastSeenStepIdx=stepIdx;
+      if(now>=ttftState.holdUntilMs){
+        ttftState.phase='idle';
+        ttftState.holdValue=null;
+        ttftState.holdUntilMs=0;
+      }
+      rememberTtft(ttftState);
+      return;
+    }
+    if(lt?.isRunning&&ls?.hasFirstToken&&stepIdx>=0&&stepIdx!==ttftState.lastSeenStepIdx&&streamTtft!==null){
+      ttftState.phase='hold';
+      ttftState.holdValue=streamTtft;
+      ttftState.holdUntilMs=now+TTFT_HOLD_MS;
+      ttftState.lastSeenStepIdx=stepIdx;
+      ttftState.baseReqs=reqs;
+      rememberTtft(ttftState);
+      return;
+    }
+    if(reqs>ttftState.baseReqs){
+      ttftState.baseReqs=reqs;
+      if(stepIdx>=0)ttftState.lastSeenStepIdx=stepIdx;
+      if(latestTtft!==null){
+        ttftState.phase='hold';
+        ttftState.holdValue=latestTtft;
+        ttftState.holdUntilMs=now+TTFT_HOLD_MS;
+      }
+    }
+    rememberTtft(ttftState);
+  }
   function updateLiveTiming(){
     if(!root)return;
+    const now=Date.now();
+    let expiredHold=false;
+    if(ttftState.phase==='hold'&&now>=ttftState.holdUntilMs){
+      ttftState.phase='idle';
+      ttftState.holdValue=null;
+      ttftState.holdUntilMs=0;
+      expiredHold=true;
+    }
     const speed=data?.speed;
     const lt=speed?.liveTiming;
     const running=Boolean(lt?.isRunning);
     const m=liveSecondsValue(speed?.modelSeconds,running?lt?.activeModelStartedAt:null);
     const tl=liveSecondsValue(speed?.toolSeconds,running?lt?.activeToolStartedAt:null);
+    const waitingTtft=ttftState.phase==='waiting';
+    const holdingTtft=ttftState.phase==='hold'&&now<ttftState.holdUntilMs&&typeof ttftState.holdValue==='number'&&Number.isFinite(ttftState.holdValue);
+    const liveWaitSec=waitingTtft?Math.max(0,(now-ttftState.waitStartMs)/1000):null;
+    const ttftCell=$('ttft-cell'),ttftLbl=$('ttft-label');
+    const ttftKey=(waitingTtft||holdingTtft)?'firstToken':'ttft';
+    if(ttftLbl&&ttftLbl.dataset.i18n!==ttftKey)ttftLbl.dataset.i18n=ttftKey;
+    text('ttft-label',t(ttftKey));
+    ttftCell?.classList.toggle('ttft-waiting',waitingTtft);
+    ttftCell?.classList.toggle('ttft-landed',holdingTtft);
+    text('ttft',waitingTtft?seconds(liveWaitSec):holdingTtft?seconds(ttftState.holdValue):seconds(speed?.ttftSeconds));
     text('model-time',seconds(m.total));
     text('tool-time',seconds(tl.total));
     $('model-time-cell')?.classList.toggle('live-active',m.active);
     $('tool-time-cell')?.classList.toggle('live-active',tl.active);
-    $('mini-speed-row')?.classList.toggle('live-active',m.active||tl.active);
+    $('mini-speed-row')?.classList.toggle('live-active',m.active||tl.active||waitingTtft);
     text('mini-speed-times',!speed&&!running?t('waitingRequest'):`${t('miniModel')} ${shortElapsed(m.total)} · ${t('miniTool')} ${shortElapsed(tl.total)}`);
+    if(waitingTtft){
+      text('mini-speed-avg',`${t('firstToken')} ${shortElapsed(liveWaitSec)}`);
+    }else if(holdingTtft){
+      text('mini-speed-avg',t('ttftLiveBadge',{value:shortElapsed(ttftState.holdValue)}));
+    }else if(expiredHold){
+      renderLiveTpsReadouts(now);
+    }
+    const speedChip=root.querySelector('[data-card="speed"]');
+    if(running||waitingTtft||expiredHold||speedChip?.getAttribute('data-mode')==='ttft')renderLiveTpsReadouts(now);
+    renderWorkBreakdown(now);
+    if(expiredHold)renderTpsChart();
   }
-  function effectiveAvgTps(speed){
+  function effectiveStreamAvgTps(speed){
     return typeof speed?.outputTps==='number'&&Number.isFinite(speed.outputTps)?speed.outputTps:(typeof speed?.tps==='number'&&Number.isFinite(speed.tps)?speed.tps:null);
   }
+  function effectiveAvgTps(speed){
+    return typeof speed?.workingTps==='number'&&Number.isFinite(speed.workingTps)?speed.workingTps:effectiveStreamAvgTps(speed);
+  }
   function effectiveLatestTps(speed){
-    return typeof speed?.latestOutputTps==='number'&&Number.isFinite(speed.latestOutputTps)?speed.latestOutputTps:(typeof speed?.latestTps==='number'&&Number.isFinite(speed.latestTps)?speed.latestTps:null);
+    return typeof speed?.latestWorkingTps==='number'&&Number.isFinite(speed.latestWorkingTps)?speed.latestWorkingTps:(typeof speed?.latestOutputTps==='number'&&Number.isFinite(speed.latestOutputTps)?speed.latestOutputTps:(typeof speed?.latestTps==='number'&&Number.isFinite(speed.latestTps)?speed.latestTps:null));
   }
   function isModelActivelyGenerating(speed){
     const lt=speed?.liveTiming;
     return Boolean(lt?.isRunning&&(speed?.liveStream||(lt?.activeModelStartedAt&&!lt?.activeToolStartedAt)));
   }
-  function resetStreamState(cid=null,reqs=-1){
-    streamState={convo:cid,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,lastCompletedReqs:reqs};
+  function liveWorkingMetrics(speed,now=Date.now()){
+    const baseTokens=typeof speed?.counts?.output==='number'?speed.counts.output:0;
+    const lt=speed?.liveTiming,ls=speed?.liveStream;
+    const running=Boolean(lt?.isRunning);
+    const liveBytes=running&&typeof ls?.bytes==='number'&&Number.isFinite(ls.bytes)&&ls.bytes>0?ls.bytes:0;
+    const estLiveTokens=liveBytes>0?Math.round(liveBytes/3.7):0;
+    const hasBaseWorking=typeof speed?.workingSeconds==='number'&&Number.isFinite(speed.workingSeconds)&&speed.workingSeconds>0;
+    const baseSec=hasBaseWorking?speed.workingSeconds:0;
+    let sinceMs=lt?.liveWorkingSince?Date.parse(lt.liveWorkingSince):NaN;
+    if(!Number.isFinite(sinceMs)&&ttftState.phase==='waiting'&&ttftState.waitStartMs>0)sinceMs=ttftState.waitStartMs;
+    if(!Number.isFinite(sinceMs)&&running){
+      const fallbackStart=lt.activeToolStartedAt||lt.activeModelStartedAt;
+      if(fallbackStart)sinceMs=Date.parse(fallbackStart);
+    }
+    const settledEndMs=lt?.lastSettledEndAt?Date.parse(lt.lastSettledEndAt):0;
+    if(Number.isFinite(sinceMs)&&Number.isFinite(settledEndMs)&&settledEndMs>sinceMs)sinceMs=settledEndMs;
+    const extraSec=(running||ttftState.phase==='waiting')&&Number.isFinite(sinceMs)?Math.max(0,(now-sinceMs)/1000):0;
+    const missingHistoricalBase=baseTokens>0&&!hasBaseWorking;
+    const totalSec=baseSec+extraSec;
+    const totalTok=baseTokens+estLiveTokens;
+    const avgTps=missingHistoricalBase
+      ? null
+      : (totalSec>0&&totalTok>0&&(hasBaseWorking||totalSec>=0.5)
+        ? totalTok/totalSec
+        : (totalSec>=5&&totalTok===0&&(speed?.liveActivity?.retryAttempts>0||running)?0:null));
+    let cycleTps=null;
+    if(running&&ls?.hasFirstToken){
+      const cycStart=lt.firstTokenWaitStartedAt?Date.parse(lt.firstTokenWaitStartedAt):(ls.startedAt?Date.parse(ls.startedAt):NaN);
+      const cycSec=Number.isFinite(cycStart)?Math.max(0.5,(now-cycStart)/1000):0;
+      if(estLiveTokens>0&&cycSec>=1)cycleTps=estLiveTokens/cycSec;
+    }
+    return {avgTps,cycleTps,totalSec,totalTok,extraSec,estLiveTokens};
+  }
+  function renderWorkBreakdown(now=Date.now()){
+    if(!root)return;
+    const secEl=$('work-section'),stageEl=$('work-stage'),track=$('work-track'),rowsEl=$('work-rows');
+    if(!secEl||!stageEl)return;
+    const speed=data?.speed,lt=speed?.liveTiming,act=speed?.liveActivity;
+    const running=Boolean(lt?.isRunning);
+    const waitingOptimistic=ttftState.phase==='waiting';
+    let liveStage=act?.stage||(running?(speed?.liveStream?.hasFirstToken?'generating':lt?.activeToolStartedAt?'other':'wait'):waitingOptimistic?'wait':'');
+    let stageText='',anchorText='';
+    if(liveStage){
+      let stageStartMs=act?.startedAt?Date.parse(act.startedAt):NaN;
+      if(!Number.isFinite(stageStartMs)&&waitingOptimistic&&ttftState.waitStartMs>0)stageStartMs=ttftState.waitStartMs;
+      if(!Number.isFinite(stageStartMs)&&running){
+        const fallback=lt?.activeToolStartedAt||lt?.activeModelStartedAt;
+        if(fallback)stageStartMs=Date.parse(fallback);
+      }
+      const elapsedSec=Number.isFinite(stageStartMs)?Math.max(0,(now-stageStartMs)/1000):null;
+      const durTxt=elapsedSec!==null?` (${shortElapsed(elapsedSec)})`:'';
+      if(liveStage==='retry'){
+        const reason=formatErrText(act?.errKind,act?.errDetail);
+        const n=act?.retryAttempts||1;
+        const base=act?.subStage==='compacting'?t('workStageCompactRetry',{n}):t('workStageRetry',{n});
+        const extraTool=act?.tool&&act.tool!=='/compact'?` · ${act.tool}`:'';
+        stageText=`${base}: ${reason}${extraTool}${durTxt}`;
+        anchorText=`${base}: ${reason}${durTxt}`;
+      }else{
+        const baseLbl=t(WORK_STAGE_KEYS[liveStage]||'workStageOther');
+        const toolPart=act?.tool&&act.tool!=='/compact'&&liveStage!=='compacting'?` · ${act.tool}`:'';
+        const cntTxt=(act?.activeToolCount||0)>1?` ×${act.activeToolCount}`:'';
+        stageText=`${baseLbl}${toolPart}${cntTxt}${durTxt}`;
+        anchorText=`${baseLbl}${toolPart}${cntTxt}${durTxt}`;
+      }
+      attribute(secEl,'data-stage',liveStage);
+      if(stageEl.dataset.i18n)delete stageEl.dataset.i18n;
+      text('work-stage',stageText);
+    }else{
+      attribute(secEl,'data-stage','');
+      if(stageEl.dataset.i18n!=='workDetails')stageEl.dataset.i18n='workDetails';
+      text('work-stage',t('workDetails'));
+    }
+    const miniLive=$('mini-speed-live');
+    if(miniLive){
+      hidden(miniLive,!liveStage||!stageText);
+      attribute(miniLive,'data-stage',liveStage||'');
+      if(miniLive.textContent!==stageText)miniLive.textContent=stageText;
+    }
+    const anchorTxtEl=$('live-anchor-text');
+    if(anchorTxtEl){
+      const nextAnchor=anchorText||'';
+      if(anchorTxtEl.textContent!==nextAnchor)anchorTxtEl.textContent=nextAnchor;
+    }
+    positionAnchorPill();
+    const traceBox=$('work-trace-box'),prevFailEl=$('work-prev-fail'),traceList=$('work-trace-list');
+    const pf=speed?.previousFailure;
+    const traceItems=Array.isArray(speed?.recentTrace)?speed.recentTrace:[];
+    const showTraceBox=Boolean(traceBox&&(traceItems.length||pf)&&(liveStage||pf||workExpanded||traceItems.some(it=>it.status!=='done')));
+    if(traceBox){
+      hidden(traceBox,!showTraceBox);
+      if(showTraceBox){
+        if(prevFailEl){
+          const pfTxt=pf?t('workPrevFail',{n:pf.count||1,reason:formatErrText(pf.kind,pf.detail)}):'';
+          hidden(prevFailEl,!pfTxt);
+          if(prevFailEl.textContent!==pfTxt)prevFailEl.textContent=pfTxt;
+        }
+        if(traceList){
+          const rowData=traceItems.map(it=>{
+            let lbl='';
+            if(it.kind==='error'){
+              const base=it.status==='running'?t('workStageRetry',{n:it.attempt||1}):t('traceAttempt',{n:it.attempt||1});
+              lbl=`${base}: ${formatErrText(it.errKind,it.errDetail)}${it.tool?` · ${it.tool}`:''}`;
+            }else if(it.kind==='compact'){
+              lbl=it.tool==='/compact'?`${t('phaseCompacting')} (/compact)`:t('phaseCompacting');
+            }else if(it.kind==='tool'){
+              const st=t(WORK_STAGE_KEYS[it.stage]||'workStageOther');
+              lbl=it.tool?`${it.tool} · ${st}`:st;
+            }else{
+              const st=t(WORK_STAGE_KEYS[it.stage]||'workStageOther');
+              lbl=it.tool&&it.tool!=='tool_calls'?`${st} · ${it.tool}`:st;
+            }
+            let dur='';
+            if(it.status==='running'&&it.startedAt){
+              const stMs=Date.parse(it.startedAt);
+              const sec=Number.isFinite(stMs)?Math.max(0,(now-stMs)/1000):null;
+              dur=sec!==null?`${t('traceRunning')} ${shortElapsed(sec)}`:t('traceRunning');
+            }else if(typeof it.durationSec==='number'&&Number.isFinite(it.durationSec)){
+              dur=it.status==='error'?`${t('traceError')} · ${shortElapsed(it.durationSec)}`:shortElapsed(it.durationSec);
+            }else{
+              dur=t(it.status==='running'?'traceRunning':it.status==='error'?'traceError':'traceDone');
+            }
+            return {status:it.status||'done',stage:it.stage||'',lbl,dur};
+          });
+          const sig=rowData.map(r=>`${r.status}:${r.stage}:${r.lbl}:${r.dur}`).join('|')+'|'+language.language;
+          if(traceList.dataset.sig!==sig){
+            traceList.dataset.sig=sig;
+            traceList.replaceChildren(...rowData.map(r=>{
+              const row=document.createElement('div');
+              row.className='trace-row';
+              row.dataset.status=r.status;
+              if(r.stage)row.dataset.stage=r.stage;
+              const dt=document.createElement('i');dt.className='trace-dot';dt.setAttribute('aria-hidden','true');
+              const lb=document.createElement('span');lb.className='trace-lbl';lb.textContent=r.lbl;lb.title=r.lbl;
+              const du=document.createElement('span');du.className='trace-dur';du.textContent=r.dur;
+              row.append(dt,lb,du);
+              return row;
+            }));
+          }
+        }
+      }
+    }
+    const streamAvg=effectiveStreamAvgTps(speed);
+    const decodeRef=(running&&typeof streamState.liveDecodeTps==='number'&&Number.isFinite(streamState.liveDecodeTps)&&streamState.liveDecodeTps>0)?streamState.liveDecodeTps:streamAvg;
+    text('work-decode-tag',decodeRef!==null?t('workDecodeTag',{value:rate(decodeRef)}):(speed?.workingSeconds>0?shortElapsed(speed.workingSeconds):''));
+    if((!workExpanded&&!workPanelAnim)||!track||!rowsEl)return;
+    const lw=liveWorkingMetrics(speed,now);
+    const rawPhases=Array.isArray(speed?.workBreakdown?.phases)?speed.workBreakdown.phases:[];
+    const byId=new Map(rawPhases.map(p=>[p.id,{id:p.id,count:p.count||0,seconds:p.seconds||0,active:false}]));
+    if(liveStage&&lw.extraSec>0){
+      const bucketId=liveStage==='generating'||liveStage==='tool-calling'?'output':liveStage;
+      const prev=byId.get(bucketId)||{id:bucketId,count:1,seconds:0,active:true};
+      byId.set(bucketId,{...prev,seconds:prev.seconds+lw.extraSec,count:Math.max(prev.count,1),active:true});
+    }else if(liveStage){
+      const bucketId=liveStage==='generating'||liveStage==='tool-calling'?'output':liveStage;
+      if(byId.has(bucketId))byId.get(bucketId).active=true;
+    }
+    const phases=[...byId.values()].filter(p=>p.seconds>0||p.count>0).sort((a,b)=>b.seconds-a.seconds);
+    const totalPhaseSec=phases.reduce((s,p)=>s+p.seconds,0);
+    if(!phases.length){
+      hidden(track,true);
+      rowsEl.replaceChildren();
+      return;
+    }
+    hidden(track,false);
+    const barDenom=totalPhaseSec>0?totalPhaseSec:1;
+    const barHtml=phases.filter(p=>p.seconds>0).map(p=>{
+      const w=Math.max(0.8,Math.min(100,(p.seconds/barDenom)*100));
+      const col=WORK_COLORS[p.id]||WORK_COLORS.other;
+      return `<i data-phase="${p.id}" style="width:${w.toFixed(2)}%;background:${col}" title="${t(WORK_LABELS[p.id]||'phaseOther')}: ${seconds(p.seconds)}"></i>`;
+    }).join('');
+    if(track.dataset.sig!==barHtml){track.dataset.sig=barHtml;setMarkup(track,barHtml);}
+    const rowSig=phases.map(p=>`${p.id}:${p.count}:${Math.round(p.seconds*10)}:${p.active?1:0}`).join('|')+'|'+language.language;
+    if(rowsEl.dataset.sig!==rowSig){
+      rowsEl.dataset.sig=rowSig;
+      rowsEl.replaceChildren(...phases.map(p=>{
+        const pctVal=totalPhaseSec>0?(p.seconds/totalPhaseSec)*100:0;
+        const pctStr=pctVal>=10?`${Math.round(pctVal)}%`:pctVal>=0.1?`${pctVal.toFixed(1)}%`:'<0.1%';
+        const row=document.createElement('div');
+        row.className='work-row';
+        row.dataset.phase=p.id;
+        if(p.active)row.dataset.active='1';
+        const sw=document.createElement('span');sw.className='work-swatch';sw.style.background=WORK_COLORS[p.id]||WORK_COLORS.other;
+        const nm=document.createElement('span');nm.className='work-name';nm.textContent=t(WORK_LABELS[p.id]||'phaseOther');
+        const cn=document.createElement('span');cn.className='work-cnt';cn.textContent=p.count>0?`×${p.count}`:'';
+        const sc=document.createElement('span');sc.className='work-sec';sc.textContent=seconds(p.seconds);
+        const pc=document.createElement('span');pc.className='work-pct';pc.textContent=pctStr;
+        row.append(sw,nm,cn,sc,pc);
+        return row;
+      }));
+    }
+    syncWorkHoverHighlight();
+  }
+  function syncWorkHoverHighlight(){
+    const panel=$('work-panel');
+    if(!panel)return;
+    attribute(panel,'data-hover-phase',workHoverPhase||null);
+    for(const el of panel.querySelectorAll('#work-rows .work-row, #work-track > i')){
+      attribute(el,'data-hovered',workHoverPhase&&el.dataset.phase===workHoverPhase?'1':null);
+    }
+  }
+  function setWorkHoverPhase(phase){
+    const next=phase||'';
+    if(next===workHoverPhase)return;
+    workHoverPhase=next;
+    syncWorkHoverHighlight();
+  }
+  function syncCardOverflow(){
+    if(cardName!=='speed')return;
+    const card=$('speed-card');
+    if(!card||card.hidden)return;
+    const maxH=parseFloat(card.style.maxHeight||'0');
+    if(!maxH)return;
+    const height=card.scrollHeight+card.offsetHeight-card.clientHeight;
+    style(card,'overflow-y',height>maxH+1?'auto':'hidden');
+  }
+  function setWorkPanelState(open,{immediate=false}={}){
+    const workToggle=$('work-toggle'),workPanel=$('work-panel'),inner=$('work-panel-inner');
+    if(!workToggle||!workPanel||!inner)return;
+    const startH=workPanel.getBoundingClientRect().height;
+    const compOp=parseFloat(getComputedStyle(workPanel).opacity);
+    const startOp=Number.isFinite(compOp)?compOp:(open?0:1);
+    if(workPanelAnim){workPanelAnim.cancel();workPanelAnim=null;}
+    workExpanded=Boolean(open);
+    localSet('ag-pulse-work-open',workExpanded?'1':'0');
+    workToggle.setAttribute('aria-expanded',String(workExpanded));
+    workPanel.dataset.open=String(workExpanded);
+    workPanel.setAttribute('aria-hidden',String(!workExpanded));
+    workPanel.inert=!workExpanded;
+    if(!workExpanded)setWorkHoverPhase('');
+    renderWorkBreakdown();
+    const fullH=inner.scrollHeight;
+    const endH=workExpanded?fullH:0;
+    if(immediate||densityMedia.matches||!workPanel.animate||Math.abs(endH-startH)<0.5){
+      workPanel.style.height=workExpanded?'':'0px';
+      workPanel.style.opacity=workExpanded?'1':'0';
+      syncCardOverflow();
+      return;
+    }
+    const card=cardName==='speed'?$('speed-card'):null;
+    const maxH=card?parseFloat(card.style.maxHeight||'0'):0;
+    if(card&&maxH>0){
+      const projected=(card.scrollHeight+card.offsetHeight-card.clientHeight)+(endH-startH);
+      if(projected>maxH+1)style(card,'overflow-y','auto');
+    }
+    const ratio=Math.min(1,Math.abs(endH-startH)/Math.max(1,fullH));
+    const dur=Math.max(110,Math.round(240*Math.pow(ratio,0.55)));
+    workPanel.style.height=`${endH}px`;
+    workPanel.style.opacity=workExpanded?'1':'0';
+    const anim=workPanel.animate(
+      [{height:`${startH}px`,opacity:startOp},{height:`${endH}px`,opacity:workExpanded?1:0}],
+      {duration:dur,easing:MOTION_EASE}
+    );
+    workPanelAnim=anim;
+    anim.onfinish=()=>{
+      if(workPanelAnim!==anim)return;
+      workPanelAnim=null;
+      workPanel.style.height=workExpanded?'':'0px';
+      workPanel.style.opacity=workExpanded?'1':'0';
+      syncCardOverflow();
+    };
+    anim.oncancel=()=>{if(workPanelAnim===anim)workPanelAnim=null;};
+  }
+  function resetStreamState(cid=null,reqs=-1,histSig=''){
+    streamState={convo:cid,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,liveDecodeTps:null,lastCompletedReqs:reqs,lastHistSig:histSig};
   }
   function seedTpsSeries(speed){
-    if(!speed)return;
+    if(!speed){
+      if(tpsSeries.length||tpsSeriesConvo){tpsSeries=[];tpsSeriesConvo=null;tpsChartHoverIdx=null;resetStreamState();}
+      return;
+    }
     const cid=lastConversation||speed.conversationId||'';
+    const histSrc=speed.workingHistory?.length?speed.workingHistory:(speed.tpsHistory||[]);
+    const allowZero=Boolean(speed.workingHistory?.length);
+    const hist=histSrc.map(p=>p?.tps).filter(n=>typeof n==='number'&&Number.isFinite(n)&&(allowZero?n>=0:n>0));
+    const histSig=hist.join(',');
+    const initial=effectiveLatestTps(speed)??effectiveAvgTps(speed);
     if(tpsSeriesConvo!==cid){
       tpsSeriesConvo=cid;
-      resetStreamState(cid,typeof speed.requests==='number'?speed.requests:0);
-      const hist=(speed.tpsHistory||[]).map(p=>p?.tps).filter(n=>typeof n==='number'&&Number.isFinite(n)&&n>0);
+      resetStreamState(cid,typeof speed.requests==='number'?speed.requests:0,histSig);
       if(hist.length)tpsSeries=hist.slice(-24);
-      else{
-        const initial=effectiveLatestTps(speed)??effectiveAvgTps(speed);
-        tpsSeries=initial!==null?[initial]:[];
-      }
-    }else if(!tpsSeries.length){
-      const initial=effectiveLatestTps(speed)??effectiveAvgTps(speed);
-      if(initial!==null)tpsSeries=[initial];
+      else tpsSeries=initial!==null?[initial]:[];
+    }else if(hist.length&&histSig!==streamState.lastHistSig&&!isModelActivelyGenerating(speed)){
+      streamState.lastHistSig=histSig;
+      tpsSeries=hist.slice(-24);
+    }else if(!hist.length&&initial===null&&!isModelActivelyGenerating(speed)){
+      tpsSeries=[];tpsChartHoverIdx=null;
+    }else if(!tpsSeries.length&&initial!==null){
+      tpsSeries=[initial];
     }
   }
   function syncCompletedTpsSample(speed){
-    if(!speed)return;
+    if(!speed){seedTpsSeries(null);return;}
     seedTpsSeries(speed);
     const reqs=typeof speed.requests==='number'?speed.requests:0;
     if(streamState.lastCompletedReqs<0){streamState.lastCompletedReqs=reqs;return;}
     if(reqs>streamState.lastCompletedReqs){
       streamState.lastCompletedReqs=reqs;
       streamState.liveTps=null;
+      streamState.liveDecodeTps=null;
       streamState.stepIdx=-1;
       streamState.samples=[];
-      const val=effectiveLatestTps(speed);
-      if(val!==null){
-        tpsSeries.push(Math.round(val*10)/10);
-        if(tpsSeries.length>40)tpsSeries.shift();
+      const histSrc=speed.workingHistory?.length?speed.workingHistory:(speed.tpsHistory||[]);
+      const allowZero=Boolean(speed.workingHistory?.length);
+      const hist=histSrc.map(p=>p?.tps).filter(n=>typeof n==='number'&&Number.isFinite(n)&&(allowZero?n>=0:n>0));
+      if(hist.length){
+        streamState.lastHistSig=hist.join(',');
+        tpsSeries=hist.slice(-24);
+      }else{
+        const val=effectiveLatestTps(speed);
+        if(val!==null){
+          tpsSeries.push(Math.round(val*10)/10);
+          if(tpsSeries.length>40)tpsSeries.shift();
+        }
       }
     }
   }
@@ -1223,8 +1947,9 @@ module.exports = function installAgPulseInlineWidget() {
     seedTpsSeries(speed);
     const ls=speed.liveStream;
     if(!isModelActivelyGenerating(speed)||!ls){
-      if(streamState.liveTps!==null||streamState.stepIdx!==-1){
+      if(streamState.liveTps!==null||streamState.liveDecodeTps!==null||streamState.stepIdx!==-1){
         streamState.liveTps=null;
+        streamState.liveDecodeTps=null;
         streamState.stepIdx=-1;
         streamState.samples=[];
         renderLiveTpsReadouts();
@@ -1232,6 +1957,8 @@ module.exports = function installAgPulseInlineWidget() {
       return;
     }
     const now=Date.now();
+    const lw=liveWorkingMetrics(speed,now);
+    if(lw.cycleTps!==null)streamState.liveTps=lw.cycleTps;
     const stepIdx=ls.stepIndex??(typeof speed.steps==='number'?speed.steps:0);
     const backendBytes=typeof ls.bytes==='number'&&Number.isFinite(ls.bytes)&&ls.bytes>=0?ls.bytes:0;
     if(streamState.stepIdx!==stepIdx){
@@ -1242,20 +1969,23 @@ module.exports = function installAgPulseInlineWidget() {
       streamState.lastBytes=backendBytes;
       streamState.lastByteAt=now;
       streamState.lastPlotAt=0;
-      streamState.liveTps=null;
+      streamState.liveDecodeTps=null;
       streamState.samples=backendBytes>0&&now-effectiveStart>=1000
         ? [{at:effectiveStart,bytes:0},{at:now,bytes:backendBytes}]
         : [{at:now,bytes:backendBytes}];
       if(backendBytes>0&&now-effectiveStart>=1000){
         const raw=(backendBytes/3.7)/((now-effectiveStart)/1000);
-        const avgRef=effectiveAvgTps(speed);
-        const cap=avgRef&&avgRef>0?Math.max(600,avgRef*5):1200;
-        streamState.liveTps=Math.min(raw,cap);
+        const decRef=effectiveStreamAvgTps(speed);
+        const cap=decRef&&decRef>0?Math.max(600,decRef*5):1200;
+        streamState.liveDecodeTps=Math.min(raw,cap);
+        streamState.liveTps=lw.cycleTps??lw.avgTps??streamState.liveDecodeTps;
         streamState.lastPlotAt=now;
-        tpsSeries.push(Math.round(streamState.liveTps*10)/10);
-        if(tpsSeries.length>40)tpsSeries.shift();
+        if(streamState.liveTps!==null){
+          tpsSeries.push(Math.round(streamState.liveTps*10)/10);
+          if(tpsSeries.length>40)tpsSeries.shift();
+        }
       }
-      renderLiveTpsReadouts();
+      renderLiveTpsReadouts(now);
       if(cardName==='speed')renderTpsChart();
       return;
     }
@@ -1274,56 +2004,253 @@ module.exports = function installAgPulseInlineWidget() {
       const dBytes=backendBytes-ref.bytes;
       if(spanSec>=0.5&&dBytes>0){
         const winTps=(dBytes/3.7)/spanSec;
-        const avgRef=effectiveAvgTps(speed);
-        const cap=avgRef&&avgRef>0?Math.max(600,avgRef*5):1200;
+        const decRef=effectiveStreamAvgTps(speed);
+        const cap=decRef&&decRef>0?Math.max(600,decRef*5):1200;
         const bounded=spanSec<2.5?Math.min(winTps,cap):winTps;
-        streamState.liveTps=streamState.liveTps!==null?streamState.liveTps*0.4+bounded*0.6:bounded;
+        streamState.liveDecodeTps=streamState.liveDecodeTps!==null?streamState.liveDecodeTps*0.4+bounded*0.6:bounded;
+        streamState.liveTps=lw.cycleTps??lw.avgTps??streamState.liveDecodeTps;
         if(now-streamState.lastPlotAt>=Math.max(350,sampleIntervalMs*0.8)){
           streamState.lastPlotAt=now;
-          tpsSeries.push(Math.round(streamState.liveTps*10)/10);
-          if(tpsSeries.length>40)tpsSeries.shift();
+          if(streamState.liveTps!==null){
+            tpsSeries.push(Math.round(streamState.liveTps*10)/10);
+            if(tpsSeries.length>40)tpsSeries.shift();
+          }
         }
       }
-      renderLiveTpsReadouts();
+      renderLiveTpsReadouts(now);
       if(cardName==='speed')renderTpsChart();
       return;
     }
-    // Never decay live TPS exponentially on zero-byte gaps or step transitions.
-    // Hold briefly during chunk buffering; if stalled >= 4s, clear liveTps so
-    // the readout cleanly falls back to Session Avg / Last instead of crashing near 0.
-    if(streamState.liveTps!==null&&now-streamState.lastByteAt>=4000){
-      streamState.liveTps=null;
-      renderLiveTpsReadouts();
+    if(streamState.liveDecodeTps!==null&&now-streamState.lastByteAt>=4000){
+      streamState.liveDecodeTps=null;
+      streamState.liveTps=lw.cycleTps;
+      renderLiveTpsReadouts(now);
     }
   }
-  function renderLiveTpsReadouts(){
+  const ODO_STRIP_HTML='<i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i><i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i>';
+  function tokenizeOdo(str){
+    if(!str||!/\d/.test(str))return [{key:'dash',type:'dash',ch:str||'—'}];
+    const dotIdx=str.indexOf('.');
+    const intPart=dotIdx>=0?str.slice(0,dotIdx):str;
+    const decPart=dotIdx>=0?str.slice(dotIdx+1):'';
+    const tokens=[];
+    let intPlace=0;
+    for(let i=intPart.length-1;i>=0;i--){
+      const ch=intPart[i];
+      if(ch>='0'&&ch<='9'){
+        tokens.unshift({key:`i${intPlace}`,type:'digit',ch,digit:ch.charCodeAt(0)-48});
+        intPlace++;
+      }else{
+        tokens.unshift({key:`s${intPlace}`,type:'sep',ch});
+      }
+    }
+    if(dotIdx>=0){
+      tokens.push({key:'dot',type:'sep',ch:'.'});
+      for(let i=0;i<decPart.length;i++){
+        const ch=decPart[i];
+        if(ch>='0'&&ch<='9')tokens.push({key:`d${i}`,type:'digit',ch,digit:ch.charCodeAt(0)-48});
+        else tokens.push({key:`ds${i}`,type:'sep',ch});
+      }
+    }
+    return tokens;
+  }
+  const ODO_EASE='cubic-bezier(0.16, 1, 0.3, 1)';
+  function currentTranslateY(el,fallbackY){
+    const tr=getComputedStyle(el).transform;
+    if(!tr||tr==='none')return fallbackY;
+    const m=tr.match(/matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([-\d.]+)\)/);
+    if(m){const y=parseFloat(m[1]);if(Number.isFinite(y))return y;}
+    return fallbackY;
+  }
+  function animateOdoRoll(strip,fromRow,toRow,doAnim){
+    const toY=-toRow*18;
+    let fromY=-fromRow*18;
+    if(strip._anim){
+      const prevTop=parseFloat(strip.style.top||'0')||0;
+      const liveY=prevTop+currentTranslateY(strip,0);
+      strip._anim.cancel();strip._anim=null;
+      let wrapped=liveY;
+      while(wrapped<=toY)wrapped+=180;
+      while(wrapped-180>toY)wrapped-=180;
+      if(wrapped>toY&&wrapped-toY<180)fromY=wrapped;
+    }
+    strip.style.top=`${toY}px`;
+    strip.style.transform='';
+    strip.style.filter='';
+    if(!doAnim||densityMedia.matches||!strip.animate)return;
+    const deltaY=fromY-toY;
+    const steps=Math.max(1,Math.abs(toRow-fromRow));
+    const dur=steps===1?250:Math.min(520,250+(steps-1)*30);
+    const frames=steps===1
+      ? [
+          {offset:0,transform:`translateY(${deltaY}px)`,filter:'none'},
+          {offset:0.16,filter:'url(#ag-smear-soft)'},
+          {offset:0.56,filter:'url(#ag-smear-soft)'},
+          {offset:0.86,filter:'none'},
+          {offset:1,transform:'translateY(0px)',filter:'none'},
+        ]
+      : [
+          {offset:0,transform:`translateY(${deltaY}px)`,filter:'none'},
+          {offset:0.12,filter:'url(#ag-smear-fast)'},
+          {offset:0.52,filter:'url(#ag-smear-soft)'},
+          {offset:0.84,filter:'none'},
+          {offset:1,transform:'translateY(0px)',filter:'none'},
+        ];
+    const anim=strip.animate(frames,{duration:dur,easing:ODO_EASE});
+    strip._anim=anim;
+    anim.onfinish=()=>{if(strip._anim===anim)strip._anim=null;};
+    anim.oncancel=()=>{if(strip._anim===anim)strip._anim=null;};
+  }
+  function renderSpeedOdometer(str,animate=true){
+    const box=$('tps-odo');
+    if(!box)return;
+    const textVal=String(str||'—');
+    if(textVal===odoLastText&&box.childElementCount>0)return;
+    const prevText=odoLastText;
+    const doAnim=Boolean(animate&&prevText&&box.childElementCount>0&&/\d/.test(prevText)&&/\d/.test(textVal)&&!densityMedia.matches);
+    odoLastText=textVal;
+    const tokens=tokenizeOdo(textVal);
+    const wanted=new Set(tokens.map(tok=>tok.key));
+    const existing=new Map();
+    for(const el of [...box.children]){
+      const k=el.dataset.odoKey;
+      if(!k)continue;
+      if(wanted.has(k)){
+        if(el._leaveTimer){clearTimeout(el._leaveTimer);el._leaveTimer=null;}
+        el.classList.remove('odo-leaving');
+        existing.set(k,el);
+      }else{
+        if(doAnim){
+          if(!el.classList.contains('odo-leaving')){
+            el.classList.add('odo-leaving');
+            el._leaveTimer=setTimeout(()=>{el._leaveTimer=null;if(el.classList.contains('odo-leaving'))el.remove();},240);
+          }
+        }else{
+          if(el._leaveTimer){clearTimeout(el._leaveTimer);el._leaveTimer=null;}
+          el.remove();
+        }
+      }
+    }
+    let anchor=null;
+    for(let i=tokens.length-1;i>=0;i--){
+      const tok=tokens[i];
+      let el=existing.get(tok.key);
+      if(!el){
+        el=document.createElement('span');
+        el.dataset.odoKey=tok.key;
+        if(tok.type==='digit'){
+          el.className='odo-col odo-digit';
+          const strip=document.createElement('span');
+          strip.className='odo-strip';
+          setMarkup(strip,ODO_STRIP_HTML);
+          el.append(strip);
+          const initRow=doAnim?0:tok.digit;
+          el._row=initRow;
+          strip.style.top=`${-initRow*18}px`;
+          if(doAnim){
+            el.classList.add('odo-leaving');
+            box.insertBefore(el,anchor);
+            void el.offsetWidth;
+            el.classList.remove('odo-leaving');
+            if(tok.digit>0){
+              animateOdoRoll(strip,0,tok.digit,true);
+              el._row=tok.digit;
+            }
+          }else{
+            box.insertBefore(el,anchor);
+          }
+        }else{
+          el.className=`odo-col ${tok.type==='dash'?'odo-dash':'odo-sep'}`;
+          el.textContent=tok.ch;
+          if(doAnim){
+            el.classList.add('odo-leaving');
+            box.insertBefore(el,anchor);
+            void el.offsetWidth;
+            el.classList.remove('odo-leaving');
+          }else{
+            box.insertBefore(el,anchor);
+          }
+        }
+      }else{
+        if(el.nextSibling!==anchor)box.insertBefore(el,anchor);
+        if(tok.type==='digit'){
+          const strip=el.firstElementChild;
+          let cur=typeof el._row==='number'?el._row:0;
+          if(cur%10!==tok.digit){
+            if(cur>=10)cur-=10;
+            const target=tok.digit>cur?tok.digit:tok.digit+10;
+            animateOdoRoll(strip,cur,target,doAnim);
+            el._row=target;
+          }
+        }else if(el.textContent!==tok.ch){
+          el.textContent=tok.ch;
+        }
+      }
+      anchor=el;
+    }
+  }
+  function renderLiveTpsReadouts(now=Date.now()){
     if(!root||!data)return;
     const speed=data.speed;
     const avg=effectiveAvgTps(speed);
     const latest=effectiveLatestTps(speed);
-    const live=isModelActivelyGenerating(speed)&&typeof streamState.liveTps==='number'&&Number.isFinite(streamState.liveTps)&&streamState.liveTps>0?streamState.liveTps:null;
-    const sessionVal=live!==null?live:(avg??latest);
-    text('tps',rate(sessionVal));
-    text('speed-hero-tps',rate(sessionVal));
-    text('mini-speed-tps',typeof sessionVal==='number'&&Number.isFinite(sessionVal)?`${rate(sessionVal)} tok/s`:'—');
-    text('mini-speed-avg',typeof avg==='number'&&Number.isFinite(avg)?`${t('tpsAvg')} ${rate(avg)}`:'');
-    const lastStr=live!==null?rate(live):typeof latest==='number'?rate(latest):speed?.latestRateStatus==='unreliable'?t('timingUnreliable'):speed?.latestRateStatus==='legacy'?t('ratePending'):rate(latest);
-    const avgStr=speed?.latestRateStatus==='legacy'?t('ratePending'):rate(avg);
+    const waitingTtft=ttftState.phase==='waiting';
+    const lw=speed&&(speed.liveTiming?.isRunning||waitingTtft)?liveWorkingMetrics(speed,now):null;
+    const liveSession=lw?.avgTps!==null&&lw?.avgTps!==undefined?lw.avgTps:avg;
+    const sessionVal=liveSession??latest;
+    const activeCycle=lw?.cycleTps!==null&&lw?.cycleTps!==undefined?lw.cycleTps:null;
+    const tpsText=rate(sessionVal);
+    const waitSec=waitingTtft?Math.max(0,(now-ttftState.waitStartMs)/1000):0;
+    const chipDisplay=waitingTtft?String(Math.floor(waitSec)):tpsText;
+    const speedChip=root.querySelector('[data-card="speed"]');
+    const speedReadout=$('speed-readout');
+    const unitReel=$('speed-unit-reel');
+    const unitTrack=$('speed-unit-track');
+    const prevMode=unitReel?.getAttribute('data-mode')||'tps';
+    const chipMode=waitingTtft?'ttft':'tps';
+    const chipStage=waitingTtft&&speed?.liveActivity?.stage==='retry'?'retry':'';
+    if(speedChip){
+      attribute(speedChip,'data-mode',chipMode);
+      attribute(speedChip,'data-stage',chipStage);
+    }
+    if(speedReadout)attribute(speedReadout,'data-mode',chipMode);
+    if(unitReel)attribute(unitReel,'data-mode',chipMode);
+    if(unitTrack&&prevMode!==chipMode&&!densityMedia.matches&&unitTrack.animate){
+      const deltaY=chipMode==='ttft'?18:-18;
+      unitTrack.animate([{offset:0,transform:`translateY(${deltaY}px)`,filter:'none'},{offset:0.18,filter:'url(#ag-smear-soft)'},{offset:0.58,filter:'url(#ag-smear-soft)'},{offset:0.86,filter:'none'},{offset:1,transform:'translateY(0px)',filter:'none'}],{duration:250,easing:ODO_EASE});
+    }
+    text('tps',chipDisplay);
+    renderSpeedOdometer(chipDisplay,true);
+    text('speed-hero-tps',tpsText);
+    text('mini-speed-tps',typeof sessionVal==='number'&&Number.isFinite(sessionVal)?`${tpsText} tok/s`:'—');
+    if(waitingTtft){
+      text('mini-speed-avg',`${t('firstToken')} ${shortElapsed(waitSec)}`);
+    }else if(ttftState.phase==='hold'&&now<ttftState.holdUntilMs&&typeof ttftState.holdValue==='number'&&Number.isFinite(ttftState.holdValue)){
+      text('mini-speed-avg',t('ttftLiveBadge',{value:shortElapsed(ttftState.holdValue)}));
+    }else{
+      text('mini-speed-avg',typeof liveSession==='number'&&Number.isFinite(liveSession)?`${t('tpsAvg')} ${rate(liveSession)}`:'');
+    }
+    const lastVal=activeCycle!==null?activeCycle:latest;
+    const lastStr=typeof lastVal==='number'?rate(lastVal):speed?.latestRateStatus==='unreliable'?t('timingUnreliable'):speed?.latestRateStatus==='legacy'?t('ratePending'):rate(lastVal);
+    const avgStr=speed?.latestRateStatus==='legacy'&&liveSession===null?t('ratePending'):rate(liveSession);
     text('tps-last-avg',`${lastStr} / ${avgStr}`);
   }
   function renderTpsChart(){
     if(!root)return;
-    const svgEl=$('tps-chart-svg'),emptyEl=$('tps-chart-empty');
+    const svgEl=$('tps-chart-svg'),emptyEl=$('tps-chart-empty'),hoverEl=$('tps-chart-hover');
     if(!svgEl||!emptyEl)return;
     const speed=data?.speed;
     const avg=effectiveAvgTps(speed);
     const pts=tpsSeries;
+    const holdActive=ttftState.phase==='hold'&&Date.now()<ttftState.holdUntilMs&&typeof ttftState.holdValue==='number'&&Number.isFinite(ttftState.holdValue);
+    const holdBadge=holdActive?t('ttftLiveBadge',{value:seconds(ttftState.holdValue)}):'';
     if(!pts.length){
       hidden(emptyEl,false);
       if(svgEl.childElementCount||svgEl.dataset.sig){svgEl.replaceChildren();delete svgEl.dataset.sig;}
       text('tps-chart-peak','—');
       text('tps-chart-avg-label',avg!==null?`${t('tpsAvg')} ${rate(avg)}`:'—');
-      text('tps-chart-hover','');
+      text('tps-chart-hover',holdBadge);
+      if(hoverEl){if(holdActive)hoverEl.dataset.ttft='1';else delete hoverEl.dataset.ttft;}
       return;
     }
     hidden(emptyEl,true);
@@ -1348,7 +2275,8 @@ module.exports = function installAgPulseInlineWidget() {
     const peak=Math.max(...pts);
     text('tps-chart-peak',`${t('tpsPeak')} ${rate(peak)}`);
     text('tps-chart-avg-label',avg!==null?`${t('tpsAvg')} ${rate(avg)}`:'—');
-    text('tps-chart-hover',hoverIdx!==null?`${rate(pts[hoverIdx])} tok/s`:'');
+    text('tps-chart-hover',hoverIdx!==null?`${rate(pts[hoverIdx])} tok/s`:holdBadge);
+    if(hoverEl){if(hoverIdx===null&&holdActive)hoverEl.dataset.ttft='1';else delete hoverEl.dataset.ttft;}
     const generating=isModelActivelyGenerating(speed);
     const chartMarkup=`<defs><linearGradient id="ag-tps-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--pulse-accent)" stop-opacity="0.28"/><stop offset="100%" stop-color="var(--pulse-accent)" stop-opacity="0.02"/></linearGradient></defs>`
       +`<line x1="${padL}" y1="${padT}" x2="${W-padR}" y2="${padT}" stroke="var(--pulse-separator)" stroke-width="0.8"/>`
@@ -1361,7 +2289,7 @@ module.exports = function installAgPulseInlineWidget() {
         : `<polyline points="${linePts}" fill="none" stroke="var(--pulse-accent)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>`)
       +(hoverPt?`<line x1="${hoverPt[0].toFixed(1)}" y1="${padT}" x2="${hoverPt[0].toFixed(1)}" y2="${padT+plotH}" stroke="var(--pulse-muted)" stroke-width="1" stroke-dasharray="2 2"/><circle cx="${hoverPt[0].toFixed(1)}" cy="${hoverPt[1].toFixed(1)}" r="3.4" fill="var(--pulse-accent)" stroke="var(--pulse-card)" stroke-width="1.4"/>`:'')
       +`<circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="${generating?'3.4':'2.5'}" fill="var(--pulse-accent)" stroke="var(--pulse-card)" stroke-width="1.2"/>`;
-    if(svgEl.dataset.sig!==chartMarkup){svgEl.dataset.sig=chartMarkup;setMarkup(svgEl,chartMarkup);}
+    if(svgEl.dataset.sig!==chartMarkup){setMarkup(svgEl,chartMarkup);svgEl.dataset.sig=chartMarkup;}
   }
   function restartSampleTimer(){
     clearInterval(sampleTimerId);
@@ -1370,8 +2298,8 @@ module.exports = function installAgPulseInlineWidget() {
       if(data?.speed&&isModelActivelyGenerating(data.speed)){
         sampleLiveStreamingTps();
       }
-      if(!document.hidden&&data?.speed?.liveTiming?.isRunning&&Date.now()-lastFetch>=Math.max(450,sampleIntervalMs-50)){
-        refresh(false,{sessionOnly:true});
+      if(!document.hidden&&(data?.speed?.liveTiming?.isRunning||composerBusy)&&Date.now()-lastFetch>=Math.max(450,sampleIntervalMs-50)){
+        refresh(false,{sessionOnly:true,forceSession:Boolean(composerBusy&&!data?.speed?.liveTiming?.isRunning)});
       }
     },sampleIntervalMs);
   }
@@ -1677,14 +2605,15 @@ module.exports = function installAgPulseInlineWidget() {
       if($('est-entry'))hidden($('est-entry'),!surface||!available||!(data.quotaEstimate?.groups?.length));
       text('usage-today',compact(data.usage?.todayTokens));text('usage-month',compact(data.usage?.monthTokens));usageDashboard.update(data.usage);
     }
-    if(groupMenu)return;
     const groups=data.groups||[],model=composer?.model?.getAttribute('aria-label')||composer?.model?.textContent||data.speed?.model||'';
     group=groups.find(g=>g.id===chosen)||groups.find(g=>/gemini/i.test(model)?/gemini/i.test(g.id):/claude|gpt/i.test(model)?/3p|claude|gpt/i.test(g.id):false)||groups[0];
-    for(const button of root.querySelectorAll('.group-trigger')){
-      if(button.textContent!==`${label(group)} ▾`)button.textContent=`${label(group)} ▾`;
-      const menu=button.parentElement.querySelector('.group-menu'),signature=groups.map(g=>g.id).join('|');
-      if(menu.dataset.signature!==signature){menu.replaceChildren(...groups.map(g=>{const option=document.createElement('button');option.type='button';option.setAttribute('role','option');option.textContent=label(g);option.dataset.group=g.id;option.addEventListener('click',()=>{chosen=g.id;localSet('ag-pulse-group',chosen);closeGroup();render();menu.parentElement.querySelector('.group-trigger')?.focus({preventScroll:true});});return option;}));menu.dataset.signature=signature;}
-      for(const option of menu.children)attribute(option,'aria-selected',option.dataset.group===group?.id);
+    if(!groupMenu){
+      for(const button of root.querySelectorAll('.group-trigger')){
+        if(button.textContent!==`${label(group)} ▾`)button.textContent=`${label(group)} ▾`;
+        const menu=button.parentElement.querySelector('.group-menu'),signature=groups.map(g=>g.id).join('|');
+        if(menu.dataset.signature!==signature){menu.replaceChildren(...groups.map(g=>{const option=document.createElement('button');option.type='button';option.setAttribute('role','option');option.textContent=label(g);option.dataset.group=g.id;option.addEventListener('click',()=>{chosen=g.id;localSet('ag-pulse-group',chosen);closeGroup();render();menu.parentElement.querySelector('.group-trigger')?.focus({preventScroll:true});});return option;}));menu.dataset.signature=signature;}
+        for(const option of menu.children)attribute(option,'aria-selected',option.dataset.group===group?.id);
+      }
     }
     const speed=data.speed;
     hidden(root.querySelector('[data-card="speed"]'),!lastConversation&&!surface?.showEmpty);
@@ -1703,8 +2632,8 @@ module.exports = function installAgPulseInlineWidget() {
     attribute($('context-track'),'aria-valuenow',hasCapacity?Math.min(100,context.usedFraction*100):null);attribute($('context-track'),'aria-valuemin','0');attribute($('context-track'),'aria-valuemax','100');
     text('rounds',speed?t('rounds',{rounds:speed.rounds,steps:speed.steps}):'');
     text('samples',speed?(language.language==='zh-CN'?`${speed.rounds}轮 ${speed.steps}步 (${speed.measuredRequests}次)`:`${speed.rounds} turns, ${speed.steps} steps (${speed.measuredRequests})`):t('waitingRequest'));
-    text('ttft',seconds(speed?.ttftSeconds));
     text('tokens',speed?`${count(speed.counts.responseOutput)} / ${count(speed.counts.thinkingOutput)}`:'—');
+    syncTtftState(speed);
     syncCompletedTpsSample(speed);
     sampleLiveStreamingTps();
     renderLiveTpsReadouts();
@@ -1823,10 +2752,12 @@ module.exports = function installAgPulseInlineWidget() {
     const epoch=requestEpoch;
     const current=()=>!disposed&&epoch===requestEpoch&&conversation===conversationId()&&conversation===lastConversation&&node?.isConnected;
     const preferCached=!force&&opts.preferCached===true;
+    const forceSession=!force&&opts.forceSession===true;
     const sessionOnly=!force&&opts.sessionOnly===true&&Boolean(data&&(data.groups?.length||data.usage))&&Date.now()-lastFullFetch<30000;
     const payload={conversationId:conversation,force};
     if(preferCached)payload.preferCached=true;
     if(sessionOnly)payload.sessionOnly=true;
+    if(forceSession)payload.forceSession=true;
     pending=true;lastFetch=Date.now();
     refreshRequest=(async()=>{
       try{
@@ -1863,29 +2794,40 @@ module.exports = function installAgPulseInlineWidget() {
     return refreshRequest;
   }
   const observer=new MutationObserver(records=>{
+    const scope=composer?.box||composer?.row;
+    let touchesComposer=false;
     const relevant=records.some(record=>{
       const tEl=record.target;
       if(tEl===node||node?.contains(tEl))return false;
+      if(!touchesComposer&&scope&&(tEl===scope||scope.contains(tEl)))touchesComposer=true;
       if(tEl instanceof Element&&(tEl.hasAttribute('data-ag-pulse-quota-ext')||tEl.closest('[data-ag-pulse-quota-ext]')))return false;
       if(record.type==='attributes'&&['data-ag-pulse-usage-popup','data-ag-pulse-has-est','data-ag-pulse-quota-level'].includes(record.attributeName))return false;
       return true;
     });
+    if(touchesComposer)syncComposerBusy();
     if(relevant){
       scheduleLayout(true);
       scheduleNativeUsageSync();
     }
-  });observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class','hidden','inert','data-cascade-id','data-testid','data-tooltip-id','aria-label','role','contenteditable','data-side']});
-  const onKey=e=>{if(e.key==='Escape')hide();}, onPointer=e=>{if(node&&!e.composedPath().includes(node))hide();};
-  const onViewport=()=>{scheduleLayout();scheduleNativeUsageSync();};
+  });observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class','hidden','inert','disabled','title','data-cascade-id','data-testid','data-tooltip-id','aria-label','role','contenteditable','data-side']});
+  const onKey=e=>{if(e.key==='Escape'){if(groupMenu)closeGroup();else hide();}}, onPointer=e=>{if(node&&!e.composedPath().includes(node))hide();};
+  const onViewport=()=>{positionAnchorPill();scheduleLayout();scheduleNativeUsageSync();};
   document.addEventListener('keydown',onKey);document.addEventListener('pointerdown',onPointer);
   window.addEventListener('resize',onViewport);document.addEventListener('scroll',onViewport,true);
   densityMedia.addEventListener('change',stopDensityMotion);
   restartSampleTimer();
-  liveTimerId=setInterval(()=>{if(!disposed&&(cardName==='speed'||miniName==='speed')&&data?.speed?.liveTiming?.isRunning)updateLiveTiming();},200);
-  const timerId=setInterval(()=>{mount();fit();tick();position();syncNativeUsagePanel();if(conversationId()!==lastConversation){if(syncConversation())render();}else if(!switchTimer&&Date.now()-lastFetch>(document.hidden?10000:2200))refresh();},1000);
+  let liveTickSeq=0;
+  liveTimerId=setInterval(()=>{
+    if(disposed)return;
+    const running=Boolean(data?.speed?.liveTiming?.isRunning);
+    if(!running&&ttftState.phase==='idle')return;
+    liveTickSeq=(liveTickSeq+1)%5;
+    if(cardName==='speed'||miniName==='speed'||ttftState.phase==='waiting'||ttftState.phase==='hold'||liveTickSeq===0)updateLiveTiming();
+  },100);
+  const timerId=setInterval(()=>{mount();syncComposerBusy();fit();tick();position();syncNativeUsagePanel();if(conversationId()!==lastConversation){if(syncConversation())render();}else if(!switchTimer&&Date.now()-lastFetch>(document.hidden?10000:2200))refresh();},1000);
   window.__agPulseDispose=()=>{
     disposed=true;requestEpoch++;pending=false;refreshRequest=null;clearTimeout(switchTimer);switchTimer=null;convoCache.clear();stopDensityMotion();densityFrame=null;densityProbe=null;
-    cardAnim?.cancel();cardAnim=null;cardBodyAnim?.cancel();cardBodyAnim=null;miniAnim?.cancel();miniAnim=null;clearExitStage();
+    cardAnim?.cancel();cardAnim=null;cardBodyAnim?.cancel();cardBodyAnim=null;miniAnim?.cancel();miniAnim=null;workPanelAnim?.cancel();workPanelAnim=null;clearExitStage();
     clearInterval(timerId);clearInterval(sampleTimerId);clearInterval(liveTimerId);clearTimeout(hoverTimer);clearTimeout(openTimer);clearTimeout(layoutThrottleTimer);layoutThrottleTimer=null;if(layoutFrame!==null)cancelAnimationFrame(layoutFrame);observer.disconnect();resizeObserver?.disconnect();themeController?.dispose();preferences.dispose();hide({immediate:true});usageDashboard?.dispose();disposeNativeUsagePanel();node?.remove();
     document.removeEventListener('keydown',onKey);document.removeEventListener('pointerdown',onPointer);
     document.removeEventListener('scroll',onViewport,true);window.removeEventListener('resize',onViewport);

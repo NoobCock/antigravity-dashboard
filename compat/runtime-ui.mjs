@@ -26,6 +26,7 @@ export function validatedInput(value) {
   const out = { conversationId: value.conversationId || null, force: value.force === true };
   if (value.preferCached === true) out.preferCached = true;
   if (value.sessionOnly === true) out.sessionOnly = true;
+  if (value.forceSession === true) out.forceSession = true;
   return out;
 }
 

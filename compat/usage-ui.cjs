@@ -56,13 +56,13 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     .est-active-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:99px;font-size:9px;font-weight:500;background:color-mix(in srgb,var(--pulse-accent) 18%,transparent);color:var(--pulse-accent);vertical-align:middle}
     .est-note{display:none}.est-empty{padding:34px 20px;text-align:center;border:1px dashed var(--pulse-border);border-radius:12px;color:var(--pulse-muted);font-size:12px}.est-empty[hidden]{display:none}
     @keyframes usage-bar-reveal{0%{transform:scaleY(1);opacity:1}85%{opacity:1}100%{transform:scaleY(0);opacity:0}}
-    @keyframes usage-cell-in{0%{clip-path:inset(24% round 3px);opacity:0}100%{clip-path:inset(0% round 3px);opacity:var(--cell-op,1)}}
+    @keyframes usage-cell-in{0%{transform:scale(.54);opacity:0}100%{transform:scale(1);opacity:var(--cell-op,1)}}
     @keyframes usage-fade-in{0%{opacity:0}100%{opacity:1}}
     @keyframes usage-proj-bar{0%{clip-path:inset(0 100% 0 0 round 99px)}100%{clip-path:inset(0 0% 0 0 round 99px)}}
     .stack{position:relative}
     .plot.is-animating .stack::after{content:'';position:absolute;inset:0;background:var(--pulse-background);transform-origin:top center;pointer-events:none;animation:usage-bar-reveal 320ms cubic-bezier(.22,1,.36,1) var(--d,0ms) both}
     .plot.is-animating .x-label,.axis.is-animating span,.months.is-animating span,.weekdays.is-animating span{animation:usage-fade-in 220ms ease var(--d,0ms) both}
-    .heat.is-animating button{animation:usage-cell-in 240ms cubic-bezier(.22,1,.36,1) var(--d,0ms) both}
+    .heat.is-animating button{will-change:transform,opacity;animation:usage-cell-in 320ms cubic-bezier(.22,1,.36,1) var(--d,0ms) both}
     .plot.is-morphing .bar-column{opacity:0}
     .heat.is-morphing button{opacity:0}
     .chart-motion-stage,.proj-motion-stage{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:4}
@@ -76,7 +76,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     .heat button[data-selected="true"]{box-shadow:0 0 0 1.5px var(--pulse-background),0 0 0 3px var(--pulse-accent);z-index:2}
     .heat button[data-selected="true"]:hover{box-shadow:0 0 0 1.5px var(--pulse-background),0 0 0 3px var(--pulse-accent),0 0 10px color-mix(in srgb,var(--pulse-accent) 42%,transparent);z-index:3}
     .heat-ripple-ring{position:absolute;border-radius:50%;pointer-events:none;z-index:5;border:1.5px solid color-mix(in srgb,var(--pulse-accent) 75%,transparent);background:radial-gradient(circle,color-mix(in srgb,var(--pulse-accent) 22%,transparent) 0%,transparent 70%);will-change:transform,opacity}
-    .tip{overflow:hidden;will-change:transform,opacity,width,height}.tip-inner{width:max-content;max-width:250px;will-change:opacity}
+    .tip{max-width:min(340px,calc(100vw - 32px));overflow:hidden;will-change:transform,opacity,width,height}.tip-inner{width:max-content;max-width:min(310px,calc(100vw - 62px));will-change:opacity}.tip-model>span:last-child{white-space:nowrap;flex:none}
     .selected{flex-direction:column;align-items:stretch;gap:0}.selected-head{display:flex;justify-content:space-between;gap:16px;align-items:center}
     .selected-projects-wrap{overflow:hidden}.selected-projects-wrap[hidden]{display:none}
     .selected-projects{border-top:1px solid var(--pulse-separator);margin-top:13px;padding:11px 0 4px;display:flex;flex-direction:column;gap:4px}
@@ -348,7 +348,8 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     try{await onDismissGuide();dismissGuide();}catch{if(!disposed)guideError=true;}
     finally{guideSaving=false;if(!disposed)renderGuide();}
   });
-  const full=n=>Number(n||0).toLocaleString(zh()?'zh-CN':'en-US');
+  let nfLang='',nfInst=null;
+  const full=n=>{const v=Number(n||0);if(!v)return '0';const l=zh()?'zh-CN':'en-US';if(l!==nfLang){nfLang=l;nfInst=new Intl.NumberFormat(l);}return nfInst.format(v);};
   const compact=n=>{n=Number(n||0);const limits=[[1e9,'B'],[1e6,'M'],[1e3,'K']];for(const [base,suffix]of limits)if(n>=base)return (n/base).toFixed(1).replace(/\.0$/,'')+suffix;return full(n);};
   const add=(date,days)=>{const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);};
   const week=date=>{const d=new Date(date+'T00:00:00Z');return add(date,-((d.getUTCDay()+6)%7));};
@@ -380,7 +381,8 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
   const canonicalName=raw=>value?.modelAliases?.[raw]||fallbackCanonical(raw);
   const effortTier=raw=>value?.modelTiers?.[raw]||fallbackTier(raw);
   const activeModels=()=>[...new Set((value?.models||[]).map(canonicalName))].sort();
-  const themeSignature=()=>{const s=getComputedStyle(root.host||dialog);return [s.getPropertyValue('--pulse-accent'),s.getPropertyValue('--pulse-background'),root.host?.dataset.pulseTheme].join('|');};
+  const themeHostEl=()=>root.host||document.documentElement;
+  const themeSignature=()=>{const h=themeHostEl(),s=getComputedStyle(h||dialog);return [s.getPropertyValue('--pulse-accent'),s.getPropertyValue('--pulse-background'),h?.dataset?.pulseTheme].join('|');};
   let paletteKey='',modelColors=new Map();
   const colorCanvas=document.createElement('canvas');colorCanvas.width=colorCanvas.height=1;
   const colorContext=colorCanvas.getContext('2d',{willReadFrequently:true});
@@ -392,7 +394,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
   function syncPalette(){
     const estModels=(value?.quotaEstimate?.groups||[]).flatMap(g=>(g.models||[]).map(m=>m.model));
     const models=[...new Set([...activeModels(),...estModels])].sort(),key=themeSignature()+'|'+models.join('|');if(key===paletteKey)return;paletteKey=key;modelColors.clear();
-    const style=getComputedStyle(root.host||dialog),base=rgb(style.getPropertyValue('--pulse-accent').trim()||'#85a8ff'),background=rgb(style.getPropertyValue('--pulse-background').trim()||'#1c1d1f'),[h,s]=hsl(base);
+    const style=getComputedStyle(themeHostEl()||dialog),base=rgb(style.getPropertyValue('--pulse-accent').trim()||'#85a8ff'),background=rgb(style.getPropertyValue('--pulse-background').trim()||'#1c1d1f'),[h,s]=hsl(base);
     // An analogous scale stays harmonious as the host accent changes. Tonal
     // variation distinguishes adjacent series without provider brand colors.
     const dark=luminance(background)<.35,offsets=[0,-18,18,-36,36,-9,9,-27,27],tones=dark?[.64,.52,.73,.59,.68]:[.43,.33,.51,.38,.47];
@@ -405,20 +407,57 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     });
   }
   const color=model=>modelColors.get(model)||'var(--pulse-accent)';
+  let dayIndexSource=null,dayIndexMap=new Map(),dayTotalMap=new Map();
+  function getDayIndex(){
+    if(dayIndexSource!==value){
+      dayIndexSource=value;
+      dayIndexMap=new Map();
+      dayTotalMap=new Map();
+      for(const day of value?.days||[]){
+        dayIndexMap.set(day.date,day);
+        let sum=0;
+        for(const r of Object.values(day.models||{}))sum+=r.total||0;
+        dayTotalMap.set(day.date,sum);
+      }
+    }
+    return dayIndexMap;
+  }
+  function rangeTotalFast(from,to){
+    getDayIndex();
+    if(from===to)return dayTotalMap.get(from)||0;
+    const span=Math.round((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000);
+    let sum=0;
+    for(let d=0;d<=span;d++)sum+=dayTotalMap.get(add(from,d))||0;
+    return sum;
+  }
   const totals=(from,to,filter=false)=>{
     const models={};let hasCost=typeof value?.totalCostUsd==='number';
     const numKeys=['total','requests','uncached','cacheRead','cacheWrite','output','costUsd'];
-    for(const day of value?.days||[])if(day.date>=from&&day.date<=to)for(const [rawModel,r]of Object.entries(day.models)){
-      const model=canonicalName(rawModel);
-      if(filter&&disabledModels.has(model))continue;
-      if(typeof r.costUsd==='number')hasCost=true;
-      const entry=models[model]||(models[model]={total:0,requests:0,uncached:0,cacheRead:0,cacheWrite:0,output:0,costUsd:0,tiers:new Map()});
-      for(const key of numKeys)entry[key]+=r[key]||0;
-      const tier=effortTier(rawModel);
-      const tEntry=entry.tiers.get(tier)||{tier,total:0,requests:0,uncached:0,cacheRead:0,cacheWrite:0,output:0,costUsd:0,rawNames:new Set()};
-      for(const key of numKeys)tEntry[key]+=r[key]||0;
-      tEntry.rawNames.add(rawModel);
-      entry.tiers.set(tier,tEntry);
+    const accumDay=day=>{
+      for(const [rawModel,r]of Object.entries(day.models)){
+        const model=canonicalName(rawModel);
+        if(filter&&disabledModels.has(model))continue;
+        if(typeof r.costUsd==='number')hasCost=true;
+        const entry=models[model]||(models[model]={total:0,requests:0,uncached:0,cacheRead:0,cacheWrite:0,output:0,costUsd:0,tiers:new Map()});
+        for(const key of numKeys)entry[key]+=r[key]||0;
+        const tier=effortTier(rawModel);
+        const tEntry=entry.tiers.get(tier)||{tier,total:0,requests:0,uncached:0,cacheRead:0,cacheWrite:0,output:0,costUsd:0,rawNames:new Set()};
+        for(const key of numKeys)tEntry[key]+=r[key]||0;
+        tEntry.rawNames.add(rawModel);
+        entry.tiers.set(tier,tEntry);
+      }
+    };
+    if(from===to){
+      const day=getDayIndex().get(from);
+      if(day)accumDay(day);
+    }else{
+      const span=Math.round((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000);
+      if(span>=0&&span<=14){
+        const idx=getDayIndex();
+        for(let d=0;d<=span;d++){const day=idx.get(add(from,d));if(day)accumDay(day);}
+      }else{
+        for(const day of value?.days||[])if(day.date>=from&&day.date<=to)accumDay(day);
+      }
     }
     const vals=Object.values(models);
     return {from,to,models,total:vals.reduce((n,r)=>n+r.total,0),requests:vals.reduce((n,r)=>n+r.requests,0),costUsd:hasCost?vals.reduce((n,r)=>n+(r.costUsd||0),0):null};
@@ -643,17 +682,20 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       ],{duration:340+Math.round(d*8),delay:Math.round(d*(heatMode==='day'?20:28)),easing:MOTION_EASE});
     }
   }
-  const bindBucket=(button,bucket,{isHeat=false}={})=>{
+  const bindBucket=(button,bucket,{isHeat=false,resolve=null}={})=>{
+    let resolved=resolve?null:bucket;
+    const get=()=>resolved||(resolved=resolve());
     button.setAttribute('aria-label',(bucket.from===bucket.to?bucket.from:bucket.from+' – '+bucket.to)+': '+full(bucket.total)+' Token');
-    button.addEventListener('pointerenter',()=>tooltip(bucket,button));
+    button.addEventListener('pointerenter',()=>tooltip(get(),button));
     button.addEventListener('pointerleave',scheduleHideTooltip);
-    button.addEventListener('focus',()=>tooltip(bucket,button));
+    button.addEventListener('focus',()=>tooltip(get(),button));
     button.addEventListener('blur',()=>hideTooltip(false));
-    button.addEventListener('pointermove',event=>{const model=event.target.closest?.('.bar-segment')?.dataset.model||null;tooltip(bucket,button,model);});
+    if(!isHeat)button.addEventListener('pointermove',event=>{const model=event.target.closest?.('.bar-segment')?.dataset.model||null;tooltip(get(),button,model);});
     button.addEventListener('click',()=>{
+      const b=get();
       const prevKey=selected?`${selected.from}|${selected.to}`:null;
-      const nextKey=`${bucket.from}|${bucket.to}`;
-      selected=bucket;anchor=bucket.from;
+      const nextKey=`${b.from}|${b.to}`;
+      selected=b;anchor=b.from;
       if(isHeat)triggerHeatClickRipple(button);
       showSelection({animate:isHeat,changed:prevKey!==nextKey});
     });
@@ -1142,6 +1184,29 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     }
     $('heat')?.classList.remove('is-morphing');
   }
+  function resolveHeatLevelColors(heatEl){
+    const swatches=[...view.querySelectorAll('.scale .swatch')];
+    if(swatches.length>=5)return swatches.slice(0,5).map(el=>getComputedStyle(el).backgroundColor);
+    const fallback=heatEl?.firstElementChild?getComputedStyle(heatEl.firstElementChild).backgroundColor:'rgb(128, 128, 128)';
+    return [fallback,fallback,fallback,fallback,fallback];
+  }
+  function readHeatTiles(calRect,heatEl){
+    const buttons=[...heatEl.children];
+    if(!buttons.length)return [];
+    const colors=resolveHeatLevelColors(heatEl);
+    return buttons.map(btn=>{
+      const r=btn.getBoundingClientRect();
+      const lvl=Number(btn.dataset.level||0);
+      return {
+        weekKey:btn.dataset.week||'',
+        col:Number(btn.dataset.col||0),
+        row:Number(btn.dataset.row||0),
+        left:r.left-calRect.left,top:r.top-calRect.top,
+        width:Math.max(2,r.width),height:Math.max(2,r.height),
+        bg:colors[lvl]||colors[0],op:btn.classList.contains('future')?0.25:1,
+      };
+    });
+  }
   function captureHeatSnapshot(){
     const heatWrap=$('heat-wrap'),cal=heatWrap?.querySelector('.calendar'),heatEl=$('heat');
     if(!heatWrap||!cal||!heatEl||$('overview').hidden||!lastHeatMeta)return null;
@@ -1157,24 +1222,12 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       return {mode,year:yr,calW:calRect.width,calH:calRect.height,wrapHeight:wrapRect.height,items};
     }
     stopHeatMorph();
-    const buttons=[...heatEl.children];
-    if(!buttons.length)return null;
-    const items=buttons.map(btn=>{
-      const r=btn.getBoundingClientRect(),cs=getComputedStyle(btn);
-      return {
-        weekKey:btn.dataset.week||'',
-        col:Number(btn.dataset.col||0),
-        row:Number(btn.dataset.row||0),
-        left:r.left-calRect.left,top:r.top-calRect.top,
-        width:Math.max(2,r.width),height:Math.max(2,r.height),
-        bg:cs.backgroundColor,op:btn.classList.contains('future')?0.25:1,
-      };
-    });
-    return {mode,year:yr,calW:calRect.width,calH:calRect.height,wrapHeight:wrapRect.height,items};
+    const items=readHeatTiles(calRect,heatEl);
+    return items.length?{mode,year:yr,calW:calRect.width,calH:calRect.height,wrapHeight:wrapRect.height,items}:null;
   }
-  function makeHeatTile(item){
+  function makeHeatTile(bg,left,top,width,height,origin){
     const tile=node('div','motion-tile');
-    tile.style.backgroundColor=item.bg;
+    tile.style.cssText=`background-color:${bg};left:${left}px;top:${top}px;width:${width}px;height:${height}px;transform-origin:${origin};`;
     return tile;
   }
   function weekCentroids(items){
@@ -1196,21 +1249,11 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     if(!prevSnap||!heatWrap||!cal||!heatEl||reducedMotion.matches||!heatEl.animate)return false;
     const calRect=cal.getBoundingClientRect();
     if(calRect.width<20)return false;
-    const buttons=[...heatEl.children];
-    if(!buttons.length)return false;
-    const nextItems=buttons.map(btn=>{
-      const r=btn.getBoundingClientRect(),cs=getComputedStyle(btn);
-      return {
-        weekKey:btn.dataset.week||'',
-        col:Number(btn.dataset.col||0),
-        row:Number(btn.dataset.row||0),
-        left:r.left-calRect.left,top:r.top-calRect.top,
-        width:Math.max(2,r.width),height:Math.max(2,r.height),
-        bg:cs.backgroundColor,op:btn.classList.contains('future')?0.25:1,
-      };
-    });
+    const nextItems=readHeatTiles(calRect,heatEl);
+    if(!nextItems.length)return false;
     const stage=node('div','heat-motion-stage');stage.setAttribute('aria-hidden','true');
     stage.style.height=`${Math.max(prevSnap.calH||0,prevSnap.wrapHeight||0,calRect.height)}px`;
+    const frag=document.createDocumentFragment();
     const anims=[],moving=[];
     let maxEnd=0,lastAnim=null;
     const track=(anim,endMs)=>{anims.push(anim);if(endMs>=maxEnd){maxEnd=endMs;lastAnim=anim;}};
@@ -1220,13 +1263,10 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       const newCentroids=weekCentroids(nextItems);
       const newByWeek=heatMode==='week'?new Map(nextItems.map(i=>[i.weekKey,i])):null;
       const oldByWeek=prevSnap.mode==='week'?new Map(prevSnap.items.map(i=>[i.weekKey,i])):null;
-      // Individual exiting objects: each day square flies individually into its target week square
-      // (or each week square glides toward the centroid of its 7 target day squares).
       for(const oi of prevSnap.items){
         const target=newByWeek?newByWeek.get(oi.weekKey):newCentroids.get(oi.weekKey);
-        const el=makeHeatTile(oi);
-        el.style.cssText+=`;left:${oi.left}px;top:${oi.top}px;width:${oi.width}px;height:${oi.height}px;transform-origin:0 0;`;
-        stage.append(el);
+        const el=makeHeatTile(oi.bg,oi.left,oi.top,oi.width,oi.height,'0 0');
+        frag.append(el);
         const delay=prevSnap.mode==='day'?Math.round(oi.row*11+Math.min(48,oi.col*0.9)):Math.round(Math.min(48,oi.col*1.6+oi.row*14));
         const dx=target?target.left-oi.left:0;
         const dy=target?target.top-oi.top:0;
@@ -1239,13 +1279,10 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         ],{duration:SPAN_MORPH_MS,delay,easing:SPAN_EASE,fill:'both'});
         track(anim,SPAN_MORPH_MS+delay);
       }
-      // Individual entering objects: each week square morphs from its 7 days' centroid
-      // (or each of the 365+ day squares individually fans out from its parent week square).
       for(const ni of nextItems){
         const src=oldByWeek?oldByWeek.get(ni.weekKey):oldCentroids.get(ni.weekKey);
-        const el=makeHeatTile(ni);
-        el.style.cssText+=`;left:${ni.left}px;top:${ni.top}px;width:${ni.width}px;height:${ni.height}px;transform-origin:0 0;`;
-        stage.append(el);
+        const el=makeHeatTile(ni.bg,ni.left,ni.top,ni.width,ni.height,'0 0');
+        frag.append(el);
         const delay=heatMode==='day'?Math.round(ni.row*11+Math.min(48,ni.col*0.9)):Math.round(Math.min(48,ni.col*1.6+ni.row*14));
         const dx=src?src.left-ni.left:0;
         const dy=src?src.top-ni.top:0;
@@ -1265,11 +1302,10 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       const maxOldCol=Math.max(1,...prevSnap.items.map(i=>i.col));
       const maxNewCol=Math.max(1,...nextItems.map(i=>i.col));
       for(const oi of prevSnap.items){
-        const el=makeHeatTile(oi);
-        el.style.cssText+=`;left:${oi.left}px;top:${oi.top}px;width:${oi.width}px;height:${oi.height}px;transform-origin:center center;`;
-        stage.append(el);
+        const el=makeHeatTile(oi.bg,oi.left,oi.top,oi.width,oi.height,'center center');
+        frag.append(el);
         const order=dir>0?oi.col:maxOldCol-oi.col;
-        const delay=Math.round((order/maxOldCol)*90+oi.row*7);
+        const delay=Math.round((order/maxOldCol)*115+oi.row*9);
         const anim=el.animate([
           {transform:'translate3d(0,0,0) scale(1)',opacity:oi.op},
           {offset:0.55,opacity:Number((oi.op*0.58).toFixed(3))},
@@ -1278,11 +1314,10 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         track(anim,SPAN_MORPH_MS+delay);
       }
       for(const ni of nextItems){
-        const el=makeHeatTile(ni);
-        el.style.cssText+=`;left:${ni.left}px;top:${ni.top}px;width:${ni.width}px;height:${ni.height}px;transform-origin:center center;`;
-        stage.append(el);
+        const el=makeHeatTile(ni.bg,ni.left,ni.top,ni.width,ni.height,'center center');
+        frag.append(el);
         const order=dir>0?ni.col:maxNewCol-ni.col;
-        const delay=Math.round((order/maxNewCol)*90+ni.row*7);
+        const delay=Math.round((order/maxNewCol)*115+ni.row*9);
         const anim=el.animate([
           {transform:`translate3d(${(dir*shift).toFixed(2)}px,0,0) scale(0.72)`,opacity:0},
           {transform:'translate3d(0,0,0) scale(1)',opacity:ni.op},
@@ -1293,6 +1328,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     }else{
       return false;
     }
+    stage.append(frag);
     heatEl.classList.add('is-morphing');
     cal.append(stage);
     const state={stage,anims,moving};
@@ -1303,6 +1339,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     syncContainerHeight(heatWrap,cal,prevSnap.wrapHeight,{animate:true,duration:SPAN_MORPH_MS+60});
     return true;
   }
+  let heatGridKey='',heatGridSource=null;
   function renderHeat({animate=false,direction=0}={}){
     if(!value)return;
     hideTooltip(true);stopHeatRipples();
@@ -1314,41 +1351,48 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     clearTimeout(heatAnimTimer);heatAnimTimer=null;
     const heatEl=$('heat'),monthsEl=$('months'),weekdaysEl=$('weekdays');
     heatEl.classList.remove('is-animating');monthsEl.classList.remove('is-animating');weekdaysEl.classList.remove('is-animating');
-    heatEl.replaceChildren();monthsEl.replaceChildren();weekdaysEl.replaceChildren();heatEl.className='heat'+(heatMode==='week'?' week':'');
-    heatEl.style.gridTemplateColumns=`repeat(${weeks},minmax(0,1fr))`;
     const weekCols=Math.ceil(weeks/2);
-    if(heatMode==='week')heatEl.style.setProperty('grid-template-columns',`repeat(${weekCols},minmax(0,1fr))`,'important');
-    const buckets=[];for(let i=0;i<(heatMode==='day'?weeks*7:weeks);i++){
-      const date=add(start,heatMode==='day'?i:i*7),to=heatMode==='day'?date:add(date,6);
-      buckets.push(heatMode==='day'?totals(date,date):totals(date<year+'-01-01'?year+'-01-01':date,to>end?end:to));
-    }
-    const max=Math.max(1,...buckets.map(b=>b.total));
-    const shouldAnim=animate&&!reducedMotion.matches;
     const totalCols=heatMode==='day'?weeks:weekCols;
-    for(const [i,bucket]of buckets.entries()){
-      const button=node('button','');button.type='button';const future=bucket.from>value.today||bucket.to<year+'-01-01'||bucket.from>year+'-12-31';
-      button.dataset.level=bucket.total===0?'0':String(Math.min(4,Math.ceil(bucket.total/max*4)));
-      button.dataset.from=bucket.from;
-      button.dataset.to=bucket.to;
-      button.dataset.week=heatMode==='day'?week(bucket.from):add(start,i*7);
-      button.dataset.col=String(heatMode==='day'?Math.floor(i/7):i%weekCols);
-      button.dataset.row=String(heatMode==='day'?i%7:Math.floor(i/weekCols));
-      if(future){button.className='future';button.disabled=true;}
-      if(shouldAnim&&!prevSnap){
+    const shouldAnim=animate&&!reducedMotion.matches;
+    const nextGridKey=`${year}|${heatMode}|${language.language}|${value.today}|${value.requests}|${value.totalTokens}`;
+    const reuseGrid=heatGridSource===value&&heatGridKey===nextGridKey&&heatEl.children.length>0;
+    if(!reuseGrid){
+      monthsEl.replaceChildren();weekdaysEl.replaceChildren();heatEl.className='heat'+(heatMode==='week'?' week':'');
+      heatEl.style.gridTemplateColumns=`repeat(${weeks},minmax(0,1fr))`;
+      if(heatMode==='week')heatEl.style.setProperty('grid-template-columns',`repeat(${weekCols},minmax(0,1fr))`,'important');
+      const buckets=[];for(let i=0;i<(heatMode==='day'?weeks*7:weeks);i++){
+        const date=add(start,heatMode==='day'?i:i*7),to=heatMode==='day'?date:add(date,6);
+        const from=heatMode==='day'?date:(date<year+'-01-01'?year+'-01-01':date);
+        const endTo=heatMode==='day'?date:(to>end?end:to);
+        buckets.push({from,to:endTo,total:rangeTotalFast(from,endTo)});
+      }
+      const max=Math.max(1,...buckets.map(b=>b.total));
+      const frag=document.createDocumentFragment();
+      for(const [i,bucket]of buckets.entries()){
+        const button=node('button','');button.type='button';const future=bucket.from>value.today||bucket.to<year+'-01-01'||bucket.from>year+'-12-31';
+        button.dataset.level=bucket.total===0?'0':String(Math.min(4,Math.ceil(bucket.total/max*4)));
+        button.dataset.from=bucket.from;
+        button.dataset.to=bucket.to;
+        button.dataset.week=heatMode==='day'?week(bucket.from):add(start,i*7);
         const col=heatMode==='day'?Math.floor(i/7):i%weekCols;
         const row=heatMode==='day'?i%7:Math.floor(i/weekCols);
+        button.dataset.col=String(col);
+        button.dataset.row=String(row);
+        if(future){button.className='future';button.disabled=true;}
         const orderedCol=direction<0?Math.max(0,totalCols-1-col):col;
-        button.style.setProperty('--d',`${Math.round(orderedCol*(heatMode==='day'?2.8:5.5)+row*(heatMode==='day'?14:26))}ms`);
+        button.style.setProperty('--d',`${Math.round(orderedCol*(heatMode==='day'?6.2:11)+row*(heatMode==='day'?20:34))}ms`);
+        if(!future)bindBucket(button,bucket,{isHeat:true,resolve:()=>totals(bucket.from,bucket.to)});button.tabIndex=-1;frag.append(button);
       }
-      if(!future)bindBucket(button,bucket,{isHeat:true});button.tabIndex=-1;heatEl.append(button);
-    }
-    const usable=[...heatEl.children].filter(b=>!b.disabled),lastActive=[...heatEl.children].reverse().find(b=>!b.disabled&&b.dataset.level!=='0');
-    if(usable.length)(lastActive||usable.at(-1)).tabIndex=0;
-    if(heatMode==='day'){
-      monthsEl.style.gridTemplateColumns=`repeat(${weeks},minmax(0,1fr))`;
-      for(let m=1;m<=12;m++){const date=`${year}-${String(m).padStart(2,'0')}-01`,col=Math.floor((Date.parse(date)-Date.parse(start))/604800000)+1;
-        const label=node('span','',zh()?m+'月':['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m-1]);label.style.gridColumn=col;label.style.gridRow=1;monthsEl.append(label);}
-      for(let i=0;i<7;i++)weekdaysEl.append(node('span','',i%2===0?(zh()?['一','','三','','五','','日'][i]:['M','','W','','F','','S'][i]):''));
+      heatEl.replaceChildren(frag);
+      const usable=[...heatEl.children].filter(b=>!b.disabled),lastActive=[...heatEl.children].reverse().find(b=>!b.disabled&&b.dataset.level!=='0');
+      if(usable.length)(lastActive||usable.at(-1)).tabIndex=0;
+      if(heatMode==='day'){
+        monthsEl.style.gridTemplateColumns=`repeat(${weeks},minmax(0,1fr))`;
+        for(let m=1;m<=12;m++){const date=`${year}-${String(m).padStart(2,'0')}-01`,col=Math.floor((Date.parse(date)-Date.parse(start))/604800000)+1;
+          const label=node('span','',zh()?m+'月':['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m-1]);label.style.gridColumn=col;label.style.gridRow=1;monthsEl.append(label);}
+        for(let i=0;i<7;i++)weekdaysEl.append(node('span','',i%2===0?(zh()?['一','','三','','五','','日'][i]:['M','','W','','F','','S'][i]):''));
+      }
+      heatGridSource=value;heatGridKey=nextGridKey;
     }
     lastHeatMeta={mode:heatMode,year};
     text('heat-sub',heatMode==='week'?w('周一起','Mon–Sun'):'');
@@ -1360,16 +1404,25 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         heatAnimTimer=setTimeout(()=>{heatAnimTimer=null;monthsEl.classList.remove('is-animating');weekdaysEl.classList.remove('is-animating');},400);
       }else{
         syncContainerHeight(heatWrap,cal,prevWrapH,{animate:false,duration:SPAN_MORPH_MS+60});
-        void heatEl.offsetWidth;
+        if(reuseGrid)void heatEl.offsetWidth;
         heatEl.classList.add('is-animating');
         monthsEl.classList.add('is-animating');
         weekdaysEl.classList.add('is-animating');
-        heatAnimTimer=setTimeout(()=>{heatAnimTimer=null;heatEl.classList.remove('is-animating');monthsEl.classList.remove('is-animating');weekdaysEl.classList.remove('is-animating');},460);
+        heatAnimTimer=setTimeout(()=>{heatAnimTimer=null;heatEl.classList.remove('is-animating');monthsEl.classList.remove('is-animating');weekdaysEl.classList.remove('is-animating');},820);
       }
     }else{
       syncContainerHeight(heatWrap,cal,prevWrapH,{animate:false,duration:SPAN_MORPH_MS+60});
     }
-    const annual=totals(year+'-01-01',year+'-12-31'),annualText=w(`${year} 年：${full(annual.total)} Token`,`${year}: ${full(annual.total)} tokens`),annualCost=fmtCost(annual.costUsd);
+    let annualTotal=0,annualCostSum=0,hasAnnualCost=typeof value?.totalCostUsd==='number';
+    const yPrefix=year+'-';
+    for(const day of value?.days||[]){
+      if(!day.date.startsWith(yPrefix))continue;
+      for(const r of Object.values(day.models||{})){
+        annualTotal+=r.total||0;
+        if(typeof r.costUsd==='number'){hasAnnualCost=true;annualCostSum+=r.costUsd;}
+      }
+    }
+    const annualText=w(`${year} 年：${full(annualTotal)} Token`,`${year}: ${full(annualTotal)} tokens`),annualCost=fmtCost(hasAnnualCost?annualCostSum:null);
     if(annualCost)$('heat-summary').replaceChildren(document.createTextNode(annualText),node('i','row-sep'),node('span','metric-cost',annualCost));
     else text('heat-summary',annualText);
     for(const b of view.querySelectorAll('[data-heat]'))b.setAttribute('aria-pressed',String(b.dataset.heat===heatMode));showSelection();
@@ -2761,7 +2814,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
   // CSS surfaces update immediately; JS model colors must follow in the same
   // theme change, rather than waiting for the next metrics poll.
   const themeObserver=new MutationObserver(()=>{if(!disposed&&value&&dialog.open){const key=contentKey(value);if(key!==lastKey){lastKey=key;render();}}});
-  if(root.host)themeObserver.observe(root.host,{attributes:true,attributeFilter:['data-pulse-theme','style']});
+  if(themeHostEl())themeObserver.observe(themeHostEl(),{attributes:true,attributeFilter:['data-pulse-theme','style']});
   return {open(data,trigger,initialTab=null,originRect=null){
       if(!data||disposed)return;
       const wasOpen=dialog.open;
@@ -2794,7 +2847,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         syncTabInk(false);
       }
     },
-    update(data){if(disposed)return;if(!data){if(!value)return;value=null;lastKey='';if(dialog.open){if(estDragging){pendingDeferredRender=true;return;}render();}return;}if(accountKey&&accountKey!==data.accountKey){stopChartMorph();stopHeatMorph();stopProjMorph();stopAllHeightAnims();lastChartMeta=null;lastHeatMeta=null;selected=null;disabledModels.clear();expandedModels.clear();expandedProjects.clear();projPeriod='all';customFrom=null;customTo=null;estGroupId=null;estSelectedModel=null;year=data.today.slice(0,4);anchor=data.today;}accountKey=data.accountKey;value=data;if(!dialog.open)return;const key=contentKey(data);if(key===lastKey)return;lastKey=key;if(estDragging){pendingDeferredRender=true;return;}render();},
+    update(data){if(disposed)return;if(!data){if(!value)return;value=null;lastKey='';heatGridSource=null;heatGridKey='';if(dialog.open){if(estDragging){pendingDeferredRender=true;return;}render();}return;}if(accountKey&&accountKey!==data.accountKey){stopChartMorph();stopHeatMorph();stopProjMorph();stopAllHeightAnims();lastChartMeta=null;lastHeatMeta=null;heatGridSource=null;heatGridKey='';selected=null;disabledModels.clear();expandedModels.clear();expandedProjects.clear();projPeriod='all';customFrom=null;customTo=null;estGroupId=null;estSelectedModel=null;year=data.today.slice(0,4);anchor=data.today;}accountKey=data.accountKey;value=data;if(!dialog.open)return;const key=contentKey(data);if(key===lastKey)return;lastKey=key;if(estDragging){pendingDeferredRender=true;return;}render();},
     restoreModal(){if(!disposed&&dialog.open&&dialog.isConnected&&!dialog.matches(':modal')){closeYear(false);dialog.close();showScrim(false);dialog.showModal();syncTabInk(false);}},
     close,syncGuideDismissed(){if(!replayGuide)dismissGuide();},dispose(){disposed=true;hideTooltip(true);stopChartMorph();stopHeatMorph();stopProjMorph();stopAllHeightAnims();stopModalAnimations();tabAnim?.cancel();rangeLabelAnim?.cancel();clearTimeout(heatAnimTimer);clearTimeout(chartAnimTimer);clearTimeout(projAnimTimer);hideScrim(false);endSliderDrag();themeObserver.disconnect();clearTimeout(refreshDelay);finishRefresh?.();refreshMotion?.cancel();closeYear(false);window.removeEventListener('resize',onWindowResize);window.removeEventListener('pointerup',endSliderDrag);window.removeEventListener('pointercancel',endSliderDrag);window.removeEventListener('mouseup',endSliderDrag);window.removeEventListener('blur',endSliderDrag);dialog.close();scrim.remove();closeGhost.remove();dialog.remove();backdrop.remove();},get isOpen(){return dialog.open;}};
 };

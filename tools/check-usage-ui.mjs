@@ -187,18 +187,22 @@ try{
   const weekCount=heat.children.length;
   const rows=new Set([...heat.children].map(c=>Math.round(c.getBoundingClientRect().top))).size;
   const morphing=heat.classList.contains('is-morphing')&&Boolean(heat.closest('.calendar')?.querySelector('.heat-motion-stage'));
+  const overflowX=wrap.scrollWidth-wrap.clientWidth;
   const a1=wrap.getAnimations()[0];
   let midHeatH=wrap.getBoundingClientRect().height;
   if(a1){a1.pause();a1.currentTime=140;midHeatH=wrap.getBoundingClientRect().height;}
   v.querySelector('[data-heat=day]').click();
   const afterReverseH=wrap.getBoundingClientRect().height;
+  const overflowXRev=wrap.scrollWidth-wrap.clientWidth;
   const a2=wrap.getAnimations()[0];
   let risingHeatH=afterReverseH;
   if(a2){a2.pause();a2.currentTime=140;risingHeatH=wrap.getBoundingClientRect().height;a2.play();}
-  return {weekCount,rows,morphing,hasA1:Boolean(a1),hasA2:Boolean(a2),midHeatH,afterReverseH,risingHeatH};
+  return {weekCount,rows,morphing,overflowX,overflowXRev,hasA1:Boolean(a1),hasA2:Boolean(a2),midHeatH,afterReverseH,risingHeatH};
  });
  assert.ok(heatMorphCheck.weekCount>=52);assert.equal(heatMorphCheck.rows,2);
  assert.equal(heatMorphCheck.morphing,true,'Heatmap time-span switch triggers spatial FLIP morph');
+ assert.equal(heatMorphCheck.overflowX,0,'Heatmap morph must not trigger horizontal scrollbar');
+ assert.equal(heatMorphCheck.overflowXRev,0,'Reversed heatmap morph must not trigger horizontal scrollbar');
  assert.equal(heatMorphCheck.hasA1&&heatMorphCheck.hasA2,true,'Heatmap height transitions use retargetable animations');
  assert.ok(Math.abs(heatMorphCheck.afterReverseH-heatMorphCheck.midHeatH)<4,'Rapid heatmap reversal preserves live height without snapping');
  assert.ok(heatMorphCheck.risingHeatH>heatMorphCheck.afterReverseH+4,'Reversed heatmap height continues rising smoothly toward Daily');

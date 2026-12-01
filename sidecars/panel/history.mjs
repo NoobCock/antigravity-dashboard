@@ -7,9 +7,14 @@ import { RATE_VERSION, RATE_REASONS } from './rate-quality.mjs';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SCOPE = /^[0-9a-f]{64}$/;
-const numeric = ['steps','rounds','requests','measuredRequests','missingTiming','tps','latestTps','outputTps','latestOutputTps','streamingSeconds','modelSeconds','toolSeconds','ttftSeconds','excludedTiming','rateWarnings'];
+const numeric = ['steps','rounds','requests','measuredRequests','missingTiming','tps','latestTps','outputTps','latestOutputTps','workingTps','latestWorkingTps','workingSeconds','streamingSeconds','modelSeconds','toolSeconds','ttftSeconds','latestTtftSeconds','excludedTiming','rateWarnings'];
 const counts = ['input','output','responseOutput','thinkingOutput','cacheRead','cacheWrite'];
 const cache = ['inputTokens','cachedTokens','cacheWriteTokens','uncachedTokens','outputTokens','measuredRequests','missingRequests','totalTokens','hitRate'];
+const PHASE_IDS = new Set(['wait','retry','thinking','output','read','edit','cmd','search','mcp','compacting','other']);
+const TRACE_STAGES = new Set([...PHASE_IDS,'generating','tool-calling']);
+const TRACE_KINDS = new Set(['tool','error','planner','compact','wait']);
+const TRACE_STATUS = new Set(['running','done','error']);
+const SAFE_CODE = /^[a-z0-9_.:\/-]{1,64}$/i;
 const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 export function safeMetrics(value, conversationId) {
@@ -30,14 +35,62 @@ export function safeMetrics(value, conversationId) {
       .filter(p => p && typeof p === 'object' && number(p.tps) && number(p.duration))
       .map(p => ({ tps: p.tps, duration: p.duration }))
     : [];
+  result.workingHistory = Array.isArray(value.workingHistory)
+    ? value.workingHistory.slice(-30)
+      .filter(p => p && typeof p === 'object' && number(p.tps) && number(p.duration))
+      .map(p => ({ tps: p.tps, duration: p.duration, ...(number(p.tokens) ? { tokens: p.tokens } : {}) }))
+    : [];
+  result.workBreakdown = value.workBreakdown && typeof value.workBreakdown === 'object'
+    ? {
+        totalSeconds: number(value.workBreakdown.totalSeconds) ? value.workBreakdown.totalSeconds : 0,
+        outputTokens: number(value.workBreakdown.outputTokens) ? value.workBreakdown.outputTokens : 0,
+        streamSeconds: number(value.workBreakdown.streamSeconds) ? value.workBreakdown.streamSeconds : 0,
+        streamTps: number(value.workBreakdown.streamTps) ? value.workBreakdown.streamTps : null,
+        phases: Array.isArray(value.workBreakdown.phases)
+          ? value.workBreakdown.phases
+              .filter(ph => ph && typeof ph === 'object' && PHASE_IDS.has(ph.id) && number(ph.count) && number(ph.seconds))
+              .slice(0, 16)
+              .map(ph => ({ id: ph.id, count: ph.count, seconds: ph.seconds }))
+          : [],
+      }
+    : null;
+  result.recentTrace = Array.isArray(value.recentTrace)
+    ? value.recentTrace.slice(-12)
+      .filter(it => it && typeof it === 'object' && TRACE_KINDS.has(it.kind) && TRACE_STAGES.has(it.stage) && TRACE_STATUS.has(it.status))
+      .map(it => ({
+        kind: it.kind,
+        stage: it.stage,
+        status: it.status,
+        ...(typeof it.tool === 'string' && SAFE_CODE.test(it.tool) ? { tool: it.tool } : {}),
+        ...(number(it.attempt) ? { attempt: it.attempt } : {}),
+        ...(typeof it.errKind === 'string' && /^[a-z0-9-]{1,32}$/.test(it.errKind) ? { errKind: it.errKind } : {}),
+        ...(typeof it.errDetail === 'string' && /^[0-9a-zA-Z.:_-]{1,24}$/.test(it.errDetail) ? { errDetail: it.errDetail } : {}),
+        ...(it.source === 'log' ? { source: 'log' } : {}),
+        ...(typeof it.startedAt === 'string' && Number.isFinite(Date.parse(it.startedAt)) ? { startedAt: it.startedAt } : {}),
+        ...(typeof it.completedAt === 'string' && Number.isFinite(Date.parse(it.completedAt)) ? { completedAt: it.completedAt } : {}),
+        ...(number(it.durationSec) ? { durationSec: it.durationSec } : {}),
+        ...(number(it.streamBytes) ? { streamBytes: it.streamBytes } : {}),
+      }))
+    : [];
+  const pf = value.previousFailure;
+  result.previousFailure = pf && typeof pf === 'object' && number(pf.count) && pf.count > 0
+    ? {
+        count: pf.count,
+        kind: typeof pf.kind === 'string' && /^[a-z0-9-]{1,32}$/.test(pf.kind) ? pf.kind : 'api-error',
+        ...(typeof pf.detail === 'string' && /^[0-9a-zA-Z.:_-]{1,24}$/.test(pf.detail) ? { detail: pf.detail } : {}),
+        ...(typeof pf.lastAt === 'string' && Number.isFinite(Date.parse(pf.lastAt)) ? { lastAt: pf.lastAt } : {}),
+      }
+    : null;
   result.rateVersion = value.rateVersion === RATE_VERSION ? RATE_VERSION : 0;
   result.timingReasons = Object.fromEntries(RATE_REASONS.map(key=>[key,number(value.timingReasons?.[key]) ? value.timingReasons[key] : 0]));
   result.latestRateStatus = ['ok','missing','unreliable'].includes(value.latestRateStatus) ? value.latestRateStatus : 'missing';
   if (result.rateVersion !== RATE_VERSION) {
     // Old aggregates cannot be repaired without the raw trajectory. Retain
     // usage/context, but never present a legacy unvalidated rate as trustworthy.
-    result.tps = result.latestTps = result.outputTps = result.latestOutputTps = result.streamingSeconds = null;
+    result.tps = result.latestTps = result.outputTps = result.latestOutputTps = result.workingTps = result.latestWorkingTps = result.workingSeconds = result.streamingSeconds = null;
     result.tpsHistory = [];
+    result.workingHistory = [];
+    result.workBreakdown = null;
     result.measuredRequests = 0;
     result.latestRateStatus = 'legacy';
     result.latestShortSample = false;

@@ -137,4 +137,80 @@ test('preferCached returns SessionHistory immediately and unchanged idle summari
   // Force refresh still hits live RPC
   await store2.snapshot({conversationId:id,force:true});
   assert.equal(rpcCalls,1);
+
+  // Regression: when a settled conversation starts running after reader.summaryAt expires,
+  // non-forced polls must refresh reader.summary() rather than looping on stale IDLE summaries,
+  // and forceSession bypasses RAM cache immediately without forcing account quota refresh.
+  let currentSummary={status:'CASCADE_RUN_STATUS_IDLE',stepCount:0,lastModifiedTime:new Date(Date.parse(savedRecord.savedAt)-5000).toISOString()};
+  let summaryCalls=0,trajCalls=0,nowMs=100000;
+  const liveRaw={
+    status:'CASCADE_RUN_STATUS_RUNNING',
+    trajectory:{
+      cascadeId:id,
+      steps:[
+        {type:'CORTEX_STEP_TYPE_USER_INPUT'},
+        {type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',status:'CORTEX_STEP_STATUS_GENERATING',metadata:{createdAt:'2026-12-01T11:43:20.000Z'},plannerResponse:{}},
+      ],
+      generatorMetadata:raw(2).trajectory.generatorMetadata,
+    },
+  };
+  const cLive=client(async()=>{trajCalls++;return currentSummary.status==='CASCADE_RUN_STATUS_RUNNING'?liveRaw:raw(2);});
+  cLive.now=()=>nowMs;
+  cLive.reader={
+    summaries:{[id]:currentSummary},
+    summaryAt:nowMs,
+    async summary(cid,_prov,forceFlag){
+      if(forceFlag||nowMs-this.summaryAt>=1800){
+        summaryCalls++;
+        this.summaries={[cid]:currentSummary};
+        this.summaryAt=nowMs;
+      }
+      return this.summaries[cid];
+    },
+  };
+  const store3=new MetricsStore(cLive,{history});
+  const sIdle=await store3.snapshot({conversationId:id});
+  assert.equal(sIdle.speed.liveTiming?.isRunning??false,false);
+  assert.equal(trajCalls,0);
+
+  // User sends a message -> host transitions to RUNNING
+  currentSummary={status:'CASCADE_RUN_STATUS_RUNNING',stepCount:2,lastModifiedTime:new Date().toISOString()};
+  const sForceSession=await store3.snapshot({conversationId:id,forceSession:true});
+  assert.equal(sForceSession.speed.liveTiming.isRunning,true);
+  assert.equal(sForceSession.speed.liveTiming.waitingFirstToken,true);
+  assert.equal(trajCalls,1);
+
+  // Even without forceSession, once TTL elapses, reader.summary() refreshes and detects RUNNING
+  const store4=new MetricsStore(cLive,{history});
+  currentSummary={status:'CASCADE_RUN_STATUS_IDLE',stepCount:0,lastModifiedTime:new Date(Date.parse(savedRecord.savedAt)-5000).toISOString()};
+  cLive.reader.summaries={[id]:currentSummary};
+  cLive.reader.summaryAt=nowMs;
+  await store4.snapshot({conversationId:id});
+  currentSummary={status:'CASCADE_RUN_STATUS_RUNNING',stepCount:2,lastModifiedTime:new Date().toISOString()};
+  nowMs+=2000;
+  store4.sessions.get(id).updatedAt=Date.now()-2000;
+  const sPolled=await store4.snapshot({conversationId:id});
+  assert.equal(summaryCalls>=1,true);
+  assert.equal(sPolled.speed.liveTiming.isRunning,true);
+  assert.equal(sPolled.speed.liveTiming.waitingFirstToken,true);
+});
+
+test('SessionHistory preserves workingTps, workingHistory, and validated workBreakdown while stripping unknown phases',async t=>{
+  const {history}=await fixture(t),a=scope('work-test@example.test');
+  const metrics={
+    ...trajectoryMetrics(raw(2)),
+    workingTps:24.5,latestWorkingTps:18.2,workingSeconds:120,
+    workingHistory:[{tps:22.1,duration:10,tokens:221},{tps:0,duration:30,tokens:0}],
+    workBreakdown:{
+      totalSeconds:120,outputTokens:2940,streamSeconds:18,streamTps:163.33,
+      phases:[{id:'wait',count:2,seconds:40},{id:'edit',count:3,seconds:20},{id:'bogus_phase',count:9,seconds:99}],
+    },
+  };
+  await history.save(a,id,metrics);
+  const loaded=await history.load(a,id);
+  assert.equal(loaded.metrics.workingTps,24.5);
+  assert.equal(loaded.metrics.latestWorkingTps,18.2);
+  assert.equal(loaded.metrics.workingSeconds,120);
+  assert.deepEqual(loaded.metrics.workingHistory,[{tps:22.1,duration:10,tokens:221},{tps:0,duration:30,tokens:0}]);
+  assert.deepEqual(loaded.metrics.workBreakdown.phases,[{id:'wait',count:2,seconds:40},{id:'edit',count:3,seconds:20}]);
 });

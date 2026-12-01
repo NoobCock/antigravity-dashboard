@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { trajectoryMetrics, quotaMetrics, seconds } from '../metrics.mjs';
+import { compactHistoricalStep } from '../trajectory-reader.mjs';
 import { countdown } from '../format.mjs';
 import { MetricsStore } from '../store.mjs';
 
@@ -242,4 +243,241 @@ test('sub-250ms tool bursts never absorb TTFT and short-tool-window spikes are q
   assert.equal(data.outputTps, 100);
   assert.equal(data.latestOutputTps, 100);
   assert.deepEqual(data.tpsHistory, [{ tps: 100, duration: 8 }]);
+  assert.equal(data.latestTtftSeconds, 12.573);
+});
+
+test('waitingFirstToken, firstTokenSeconds, and latestTtftSeconds track live first-token wait and arrival', () => {
+  // 1. Brand-new user turn before PLANNER_RESPONSE exists
+  const afterInput = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    trajectory: {
+      steps: [{ type: 'CORTEX_STEP_TYPE_USER_INPUT' }, { type: 'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE' }],
+      generatorMetadata: [],
+    },
+  });
+  assert.equal(afterInput.liveTiming.waitingFirstToken, true);
+  assert.equal(afterInput.liveTiming.firstTokenWaitStartedAt, null);
+  assert.equal(afterInput.liveTiming.waitingRequestKey, 'req-after:0');
+
+  // 2. PLANNER_RESPONSE created (GENERATING), waiting for first token — preserves same waitingRequestKey
+  const waitingPlanner = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+        { type: 'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE' },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_GENERATING', metadata: { createdAt: '2026-11-30T10:00:01.000Z' }, plannerResponse: {} },
+      ],
+      generatorMetadata: [],
+    },
+  });
+  assert.equal(waitingPlanner.liveTiming.waitingFirstToken, true);
+  assert.equal(waitingPlanner.liveTiming.firstTokenWaitStartedAt, '2026-11-30T10:00:01.000Z');
+  assert.equal(waitingPlanner.liveTiming.waitingRequestKey, 'req-after:0');
+  assert.equal(waitingPlanner.liveStream?.hasFirstToken, false);
+  assert.equal(waitingPlanner.liveStream?.firstTokenSeconds, null);
+
+  // 3. First token arrives (viewableAt + thinking/response bytes)
+  const landedFirstToken = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+        { type: 'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE' },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          status: 'CORTEX_STEP_STATUS_GENERATING',
+          metadata: { createdAt: '2026-11-30T10:00:01.000Z', viewableAt: '2026-11-30T10:00:03.350Z' },
+          plannerResponse: { thinking: 'First thinking chunk', response: '' },
+        },
+      ],
+      generatorMetadata: [],
+    },
+  });
+  assert.equal(landedFirstToken.liveTiming.waitingFirstToken, false);
+  assert.equal(landedFirstToken.liveStream?.hasFirstToken, true);
+  assert.equal(landedFirstToken.liveStream?.firstTokenSeconds, 2.35);
+
+  // 4. Tool finishes, waiting for next PLANNER_RESPONSE
+  const postToolWait = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: '2026-11-30T10:00:01Z', viewableAt: '2026-11-30T10:00:03Z', finishedGeneratingAt: '2026-11-30T10:00:05Z' }, plannerResponse: { toolCalls: [{}] } },
+        { type: 'CORTEX_STEP_TYPE_RUN_COMMAND', status: 'CORTEX_STEP_STATUS_DONE', metadata: { startedAt: '2026-11-30T10:00:05Z', completedAt: '2026-11-30T10:00:09.500Z', toolCall: true } },
+      ],
+      generatorMetadata: [
+        { stepIndices: [1], chatModel: { usage: { responseId: 'r1', inputTokens: '100', outputTokens: '50', responseOutputTokens: '50' }, streamingDuration: '2s', timeToFirstToken: '2s' } },
+      ],
+    },
+  });
+  assert.equal(postToolWait.liveTiming.waitingFirstToken, true);
+  assert.equal(postToolWait.liveTiming.firstTokenWaitStartedAt, '2026-11-30T10:00:09.500Z');
+  assert.equal(postToolWait.liveTiming.waitingRequestKey, 'req-after:2');
+  assert.equal(postToolWait.latestTtftSeconds, 2);
+
+  // 5. In-flight streaming step TTFT, missing/0s/retry-truncated chatModel.timeToFirstToken, and 30-request windowing
+  // are all counted into Avg TTFT (ttftSeconds) immediately
+  const streamingLongTtft = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+        // Completed step where chatModel reported '0s' (protobuf default) while step actually waited 40s
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-11-30T10:00:00Z', viewableAt: '2026-11-30T10:00:40Z', finishedGeneratingAt: '2026-11-30T10:00:45Z' }, plannerResponse: { response: 'done' } },
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+        // Completed step where retryInfos attempt 2 reported '2s' while total step wait was 50s
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: '2026-11-30T10:01:00Z', viewableAt: '2026-11-30T10:01:50Z', finishedGeneratingAt: '2026-11-30T10:01:55Z' }, plannerResponse: { response: 'done2' } },
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+        // Currently streaming step (not yet in generatorMetadata!) whose first token arrived after 60s
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_GENERATING', metadata: { createdAt: '2026-11-30T10:02:00Z', viewableAt: '2026-11-30T10:03:00Z' }, plannerResponse: { thinking: 'streaming...', response: '' } },
+      ],
+      generatorMetadata: [
+        { stepIndices: [1], chatModel: { usage: { responseId: 'g1', inputTokens: '100', outputTokens: '50', responseOutputTokens: '50' }, streamingDuration: '5s', timeToFirstToken: '0s' } },
+        { stepIndices: [3], chatModel: { usage: { responseId: 'g2', inputTokens: '100', outputTokens: '50', responseOutputTokens: '50' }, streamingDuration: '5s', timeToFirstToken: '2s' } },
+      ],
+    },
+  });
+  assert.equal(streamingLongTtft.ttftSeconds, (40 + 50 + 60) / 3);
+  assert.equal(streamingLongTtft.latestTtftSeconds, 60);
+});
+
+test('computes end-to-end working TPS, non-overlapping phases, retry stalls, and live stages with compaction parity', () => {
+  const full = {
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    lastUserInputTime: '2026-12-01T12:10:00Z',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-01T12:00:00Z' } },
+        // Attempt 1 failed after 20s retry stall; then planner waited 5s, thought post-TTFT 5s, generated text 5s -> 15s + 20s = 35s
+        { type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', metadata: { createdAt: '2026-12-01T12:00:20Z' } },
+        {
+          type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+          status: 'CORTEX_STEP_STATUS_DONE',
+          metadata: { createdAt: '2026-12-01T12:00:20Z', viewableAt: '2026-12-01T12:00:25Z', finishedGeneratingAt: '2026-12-01T12:00:35Z' },
+          plannerResponse: { thinkingDuration: '10s', response: 'hi', toolCalls: [{}] },
+        },
+        // Two parallel read_file tools overlapping 12:00:35..12:00:39 and 12:00:36..12:00:39 -> union 4s
+        { type: 'CORTEX_STEP_TYPE_VIEW_FILE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { startedAt: '2026-12-01T12:00:35Z', completedAt: '2026-12-01T12:00:39Z', toolCall: { name: 'read_file' } } },
+        { type: 'CORTEX_STEP_TYPE_VIEW_FILE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { startedAt: '2026-12-01T12:00:36Z', completedAt: '2026-12-01T12:00:39Z', toolCall: { name: 'read_file' } } },
+        { type: 'CORTEX_STEP_TYPE_CODE_ACTION', status: 'CORTEX_STEP_STATUS_DONE', metadata: { startedAt: '2026-12-01T12:00:39Z', completedAt: '2026-12-01T12:00:44Z', toolCall: { name: 'edit_file' } } },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { startedAt: '2026-12-01T12:00:44Z', completedAt: '2026-12-01T12:00:46Z' }, checkpoint: { checkpointIndex: 1 } },
+        // Second turn waiting after trailing errors (simulated hang without PLANNER_RESPONSE yet!)
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+        { type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', metadata: { createdAt: '2026-12-01T12:10:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', metadata: { createdAt: '2026-12-01T12:20:00Z' } },
+      ],
+      generatorMetadata: [
+        {
+          stepIndices: [2],
+          chatModel: {
+            modelDisplayName: 'Gemini 4 Carbon',
+            streamingDuration: '10s',
+            timeToFirstToken: '5s',
+            usage: { inputTokens: '100', cacheReadTokens: '200', outputTokens: '1000', responseOutputTokens: '600', thinkingOutputTokens: '400', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'wrk-1' },
+          },
+        },
+      ],
+    },
+  };
+  // Total turn 1: 20s retry + 5s wait + 5s thinking + 5s output + 4s read (union!) + 5s edit + 2s compacting = 46s
+  // Turn 2 active retry: 600s settled between ERR1 (12:10) and ERR2 (12:20) -> total workingSeconds = 646s!
+  const m = trajectoryMetrics(full);
+  assert.equal(m.outputTps, 100);
+  assert.equal(m.workingSeconds, 646);
+  assert.equal(Math.round(m.workingTps * 100) / 100, Math.round((1000 / 646) * 100) / 100);
+  assert.equal(m.liveTiming.waitingFirstToken, true);
+  assert.equal(m.liveActivity.stage, 'retry');
+  assert.equal(m.liveActivity.retryAttempts, 2);
+  assert.equal(m.liveActivity.startedAt, '2026-12-01T12:20:00.000Z');
+  const byId = Object.fromEntries(m.workBreakdown.phases.map(p => [p.id, p]));
+  assert.equal(byId.retry.seconds, 620);
+  assert.equal(byId.retry.count, 3);
+  assert.equal(byId.wait.seconds, 5);
+  assert.equal(byId.thinking.seconds, 5);
+  assert.equal(byId.output.seconds, 5);
+  assert.equal(byId.read.seconds, 4);
+  assert.equal(byId.read.count, 2);
+  assert.equal(byId.edit.seconds, 5);
+  assert.equal(byId.compacting.seconds, 2);
+  assert.equal(m.workingHistory[0].tps, Math.round((1000 / 46) * 100) / 100);
+  assert.equal(m.workingHistory[1].tps, 0);
+
+  // Verify compacted historical steps produce identical metrics (Turn 1)
+  const settledOnly = {
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    trajectory: { steps: full.trajectory.steps.slice(0, 7), generatorMetadata: full.trajectory.generatorMetadata },
+  };
+  const compacted = {
+    ...settledOnly,
+    trajectory: { ...settledOnly.trajectory, steps: settledOnly.trajectory.steps.map(compactHistoricalStep) },
+  };
+  assert.deepEqual(trajectoryMetrics(compacted), trajectoryMetrics(settledOnly));
+});
+
+test('traces live /compact retries from logs, weaves settled CHECKPOINT logs, and surfaces previousFailure + tool names', () => {
+  const liveCompact = {
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    lastUserInputTime: '2026-12-01T14:03:58Z',
+    logRetries: [
+      { at: '2026-12-01T14:13:59.761Z', attempt: 1, kind: 'stream-timeout', detail: '10m0s' },
+    ],
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-01T14:03:58Z' } },
+        { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', compact: true },
+      ],
+      generatorMetadata: [],
+    },
+  };
+  const mLive = trajectoryMetrics(liveCompact);
+  assert.equal(mLive.liveActivity.stage, 'retry');
+  assert.equal(mLive.liveActivity.subStage, 'compacting');
+  assert.equal(mLive.liveActivity.tool, '/compact');
+  assert.equal(mLive.liveActivity.retryAttempts, 1);
+  assert.equal(mLive.liveActivity.errKind, 'stream-timeout');
+  assert.equal(mLive.liveActivity.errDetail, '10m0s');
+  assert.equal(mLive.recentTrace.some(it => it.kind === 'error' && it.source === 'log' && it.errKind === 'stream-timeout'), true);
+  assert.equal(mLive.recentTrace.some(it => it.kind === 'compact' && it.tool === '/compact'), true);
+
+  const settledCompact = {
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    lastUserInputTime: '2026-12-01T14:03:58Z',
+    logRetries: [
+      { at: '2026-12-01T14:13:59.761Z', attempt: 1, kind: 'stream-timeout', detail: '10m0s' },
+    ],
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-01T14:03:58Z' } },
+        { type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', compact: true },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { startedAt: '2026-12-01T14:03:59Z', completedAt: '2026-12-01T14:21:56Z' } },
+      ],
+      generatorMetadata: [],
+    },
+  };
+  const mDone = trajectoryMetrics(settledCompact);
+  assert.equal(mDone.workBreakdown.phases.find(p => p.id === 'compacting').seconds, 1077);
+  assert.equal(mDone.recentTrace.some(it => it.kind === 'error' && it.source === 'log' && it.errKind === 'stream-timeout'), true);
+  assert.equal(mDone.recentTrace.at(-1).kind, 'compact');
+  assert.equal(mDone.recentTrace.at(-1).status, 'done');
+
+  const afterFailure = {
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    lastUserInputTime: '2026-12-01T14:25:00Z',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-01T14:20:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', metadata: { createdAt: '2026-12-01T14:21:00Z' }, error: { kind: 'conn-closed', detail: 'wsasend' } },
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-01T14:25:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_RUN_COMMAND', status: 'CORTEX_STEP_STATUS_RUNNING', metadata: { startedAt: '2026-12-01T14:25:02Z', toolCall: { name: 'run_command' } } },
+      ],
+      generatorMetadata: [],
+    },
+  };
+  const mAfter = trajectoryMetrics(afterFailure);
+  assert.deepEqual(mAfter.previousFailure, { count: 1, kind: 'conn-closed', detail: 'wsasend', lastAt: '2026-12-01T14:21:00.000Z' });
+  assert.equal(mAfter.liveActivity.stage, 'cmd');
+  assert.equal(mAfter.liveActivity.tool, 'run_command');
+  assert.equal(mAfter.recentTrace[0].tool, 'run_command');
 });

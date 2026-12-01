@@ -28,8 +28,8 @@ const extract=s=>s.slice(s.indexOf('module.exports = ')+17).trim().replace(/;$/,
 const ownership=new SidecarOwner(data);
 if(!await ownership.claim())process.exit(0);
 const usageSource=`window.__agPulseUsageFactory=(${extract(files[4])});`;
-const owner=ownership.token,source=makeRendererSource(...files.slice(0,3),owner,ownership.startedAt,usageSource);
 const adapter=`window.__agPulseSurface=(${extract(files[3])})();`;
+const owner=ownership.token,source=makeRendererSource(...files.slice(0,3),owner,ownership.startedAt,adapter+usageSource);
 // Each workbench has its own bridge request ID and DOM conversation ID. Empty
 // composers request account quota only; no most-recent-conversation fallback.
 const snapshot=async(input,{signal=null}={})=>{
@@ -61,7 +61,7 @@ const snapshot=async(input,{signal=null}={})=>{
   }).catch(()=>({groups:[],pricingMeta}));
   return {...value,quotaEstimate,usage:usageSnapshot?{...usageSnapshot,quotaEstimate}:null,enabled:true,preferences:prefs};
 };
-const ui=new RuntimeUi({profile,source:adapter+source,owner,owns:()=>ownership.isOwner(),preferences,pricing:pricingStore,snapshot,dataDir:data,targetOrigin:()=> 'vscode-file://vscode-app',
+const ui=new RuntimeUi({profile,source,owner,owns:()=>ownership.isOwner(),preferences,pricing:pricingStore,snapshot,dataDir:data,targetOrigin:()=> 'vscode-file://vscode-app',
   discover:async()=>{const result=await ideTargets(profile);debugPort=result.port;await client.discover();return result.targets;}});
 await mkdir(data,{recursive:true});
 await writeFile(join(data,'runtime.json'),JSON.stringify({pid:process.pid,startedAt:new Date().toISOString(),mode:'ide'}));

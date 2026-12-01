@@ -43,7 +43,7 @@ def write(file, value):
 
 
 def paths(home):
-    base = Path(home) / '.gemini' / 'antigravity-cli'
+    base = Path(home).expanduser().resolve() / '.gemini' / 'antigravity-cli'
     return base, base / 'settings.json', base / 'antigravity-dashboard', base / '.antigravity-dashboard-install.json'
 
 

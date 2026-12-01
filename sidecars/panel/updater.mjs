@@ -552,7 +552,8 @@ export class DashboardUpdater {
           await mkdir(dirname(stagedFile), { recursive: true });
           await writeFile(stagedFile, data);
         }
-        for (const rel of runtimeFiles.keys()) {
+        const orderedKeys = [...runtimeFiles.keys()].sort((a, b) => (a === 'plugin.json') - (b === 'plugin.json'));
+        for (const rel of orderedKeys) {
           const stagedFile = join(staging, ...rel.split('/'));
           const destFile = join(this.pluginDir, ...rel.split('/'));
           await mkdir(dirname(destFile), { recursive: true });

@@ -25,7 +25,30 @@ let usageDashboard=null,usageGuideDismissed=false;
 const SAMPLE_OPTIONS=[500,1000,2000,5000];
 let sampleIntervalMs=SAMPLE_OPTIONS.includes(Number(localGet('ag-pulse-tps-interval')))?Number(localGet('ag-pulse-tps-interval')):1000;
 let tpsSeries=[],tpsSeriesConvo=null,tpsChartHoverIdx=null,sampleTimer=null;
-let streamState={stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,lastCompletedReqs:-1};
+let streamState={stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,liveDecodeTps:null,lastCompletedReqs:-1,lastHistSig:''};
+const TTFT_HOLD_MS=3800;
+const blankTtft=(convo=null)=>({convo,phase:'idle',waitKey:'',waitStartMs:0,holdValue:null,holdUntilMs:0,baseReqs:-1,lastSeenStepIdx:-1});
+const ttftStates=new Map();
+let ttftState=blankTtft(null);
+function rememberTtft(st){
+  if(!st?.convo)return;
+  ttftStates.delete(st.convo);
+  ttftStates.set(st.convo,{...st});
+  if(ttftStates.size>40)ttftStates.delete(ttftStates.keys().next().value);
+}
+let workExpanded=localGet('ag-pulse-work-open')==='1';
+let workPanelAnim=null,workHoverPhase='';
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+const WORK_COLORS={thinking:'#8b5cf6',output:'#3b82f6',wait:'#f59e0b',retry:'#ef4444',read:'#06b6d4',edit:'#10b981',cmd:'#f97316',search:'#ec4899',mcp:'#6366f1',compacting:'#14b8a6',other:'#94a3b8'};
+const WORK_LABELS={wait:'phaseWait',retry:'phaseRetry',thinking:'phaseThinking',output:'phaseOutput',read:'phaseRead',edit:'phaseEdit',cmd:'phaseCmd',search:'phaseSearch',mcp:'phaseMcp',compacting:'phaseCompacting',other:'phaseOther'};
+const WORK_STAGE_KEYS={wait:'workStageWait',retry:'workStageRetry',thinking:'workStageThinking',generating:'workStageGenerating','tool-calling':'workStageToolCalling',read:'workStageRead',edit:'workStageEdit',cmd:'workStageCmd',search:'workStageSearch',mcp:'workStageMcp',compacting:'workStageCompacting',other:'workStageOther'};
+const ERR_KEYS={'stream-timeout':'errStreamTimeout','conn-closed':'errConnClosed',canceled:'errCanceled','deadline-exceeded':'errDeadline','rate-limit':'errRateLimit','http-error':'errHttp','context-limit':'errContextLimit',network:'errNetwork','api-error':'errApi'};
+function formatErrText(kind,detail){
+  const key=ERR_KEYS[kind]||'errApi';
+  const det=detail||(kind==='stream-timeout'?'10m':kind==='conn-closed'?'tcp':kind==='rate-limit'?'429':'5xx');
+  return t(key,{detail:det});
+}
+const shortSec=v=>typeof v==='number'&&Number.isFinite(v)?(v<60?`${v.toFixed(1)}${language.language==='en'?'s':'秒'}`:language.elapsed(v)):'—';
 const CTX_COLORS={chat:'#3b82f6',tools:'#f59e0b',system:'#8b5cf6',subagents:'#10b981',skills:'#ec4899',plugins:'#06b6d4',mcp:'#f97316',other:'#94a3b8'};
 const CTX_LABELS={chat:'ctxChat',tools:'ctxTools',system:'ctxSystem',subagents:'ctxSubagents',skills:'ctxSkills',plugins:'ctxPlugins',mcp:'ctxMcp',other:'ctxOther'};
 const host = window.sidecar;
@@ -109,55 +132,456 @@ function renderQuota(window, prefix) {
   $(`${prefix}-note`).textContent = !bucket?.available ? t('noQuota') : bucket.disabled ? t('disabledQuota') : remaining === null ? t('noFraction') : '';
 }
 
+function syncTtftState(speed) {
+  const now = Date.now();
+  const cid = host?.conversationId || speed?.conversationId || '';
+  if (ttftState.convo !== cid) {
+    if (ttftState.convo) rememberTtft(ttftState);
+    ttftState = cid && ttftStates.has(cid) ? { ...ttftStates.get(cid) } : blankTtft(cid);
+    if (ttftState.phase === 'hold' && now >= ttftState.holdUntilMs) {
+      ttftState.phase = 'idle'; ttftState.holdValue = null; ttftState.holdUntilMs = 0;
+    }
+  }
+  if (!speed) { rememberTtft(ttftState); return; }
+  const lt = speed.liveTiming, ls = speed.liveStream;
+  const reqs = typeof speed.requests === 'number' ? speed.requests : 0;
+  const provisional = Boolean(speed.speedRefreshing || speed.restoredFromHistory);
+  if (lt?.isRunning && lt?.waitingFirstToken) {
+    const parsed = lt.firstTokenWaitStartedAt ? Date.parse(lt.firstTokenWaitStartedAt) - serverOffset : NaN;
+    const key = lt.waitingRequestKey || '';
+    if (ttftState.phase !== 'waiting' || (key && ttftState.waitKey && ttftState.waitKey !== 'optimistic' && key !== ttftState.waitKey)) {
+      ttftState.phase = 'waiting';
+      ttftState.waitKey = key;
+      ttftState.waitStartMs = Number.isFinite(parsed) ? Math.min(now, parsed) : now;
+      ttftState.holdValue = null;
+      ttftState.holdUntilMs = 0;
+      ttftState.baseReqs = reqs;
+    } else {
+      if (key) ttftState.waitKey = key;
+      if (Number.isFinite(parsed) && parsed < ttftState.waitStartMs) ttftState.waitStartMs = parsed;
+    }
+    rememberTtft(ttftState);
+    return;
+  }
+  const stepIdx = ls?.hasFirstToken ? (ls.stepIndex ?? -1) : -1;
+  const streamTtft = typeof ls?.firstTokenSeconds === 'number' && Number.isFinite(ls.firstTokenSeconds) && ls.firstTokenSeconds >= 0 ? ls.firstTokenSeconds : null;
+  const latestTtft = typeof speed.latestTtftSeconds === 'number' && Number.isFinite(speed.latestTtftSeconds) && speed.latestTtftSeconds >= 0 ? speed.latestTtftSeconds : null;
+  if (ttftState.baseReqs < 0 && ttftState.phase !== 'waiting') {
+    ttftState.baseReqs = reqs;
+    ttftState.lastSeenStepIdx = stepIdx;
+    const streamStartedMs = ls?.startedAt ? Date.parse(ls.startedAt) - serverOffset : NaN;
+    if (lt?.isRunning && ls?.hasFirstToken && streamTtft !== null && Number.isFinite(streamStartedMs) && now >= streamStartedMs && now - streamStartedMs < TTFT_HOLD_MS) {
+      ttftState.phase = 'hold';
+      ttftState.holdValue = streamTtft;
+      ttftState.holdUntilMs = streamStartedMs + TTFT_HOLD_MS;
+    }
+    rememberTtft(ttftState);
+    return;
+  }
+  if (ttftState.phase === 'waiting') {
+    if (ls?.hasFirstToken || reqs > ttftState.baseReqs) {
+      const elapsedSec = Math.max(0.01, (now - ttftState.waitStartMs) / 1000);
+      ttftState.phase = 'hold';
+      ttftState.holdValue = streamTtft ?? (reqs > ttftState.baseReqs ? latestTtft : null) ?? elapsedSec;
+      ttftState.holdUntilMs = now + TTFT_HOLD_MS;
+      if (stepIdx >= 0) ttftState.lastSeenStepIdx = stepIdx;
+      ttftState.baseReqs = reqs;
+      rememberTtft(ttftState);
+      return;
+    }
+    if (!lt?.isRunning && !provisional) {
+      ttftState.phase = 'idle';
+      ttftState.waitKey = '';
+      ttftState.baseReqs = reqs;
+    }
+    rememberTtft(ttftState);
+    return;
+  }
+  if (ttftState.phase === 'hold') {
+    if (reqs > ttftState.baseReqs) {
+      ttftState.baseReqs = reqs;
+      if (latestTtft !== null) ttftState.holdValue = latestTtft;
+    } else if (streamTtft !== null && stepIdx === ttftState.lastSeenStepIdx) {
+      ttftState.holdValue = streamTtft;
+    }
+    if (stepIdx >= 0) ttftState.lastSeenStepIdx = stepIdx;
+    if (now >= ttftState.holdUntilMs) {
+      ttftState.phase = 'idle';
+      ttftState.holdValue = null;
+      ttftState.holdUntilMs = 0;
+    }
+    rememberTtft(ttftState);
+    return;
+  }
+  if (lt?.isRunning && ls?.hasFirstToken && stepIdx >= 0 && stepIdx !== ttftState.lastSeenStepIdx && streamTtft !== null) {
+    ttftState.phase = 'hold';
+    ttftState.holdValue = streamTtft;
+    ttftState.holdUntilMs = now + TTFT_HOLD_MS;
+    ttftState.lastSeenStepIdx = stepIdx;
+    ttftState.baseReqs = reqs;
+    rememberTtft(ttftState);
+    return;
+  }
+  if (reqs > ttftState.baseReqs) {
+    ttftState.baseReqs = reqs;
+    if (stepIdx >= 0) ttftState.lastSeenStepIdx = stepIdx;
+    if (latestTtft !== null) {
+      ttftState.phase = 'hold';
+      ttftState.holdValue = latestTtft;
+      ttftState.holdUntilMs = now + TTFT_HOLD_MS;
+    }
+  }
+  rememberTtft(ttftState);
+}
+
+const effectiveStreamAvgTps = speed => typeof speed?.outputTps === 'number' && Number.isFinite(speed.outputTps) ? speed.outputTps : (typeof speed?.tps === 'number' && Number.isFinite(speed.tps) ? speed.tps : null);
+const effectiveAvgTps = speed => typeof speed?.workingTps === 'number' && Number.isFinite(speed.workingTps) ? speed.workingTps : effectiveStreamAvgTps(speed);
+const effectiveLatestTps = speed => typeof speed?.latestWorkingTps === 'number' && Number.isFinite(speed.latestWorkingTps) ? speed.latestWorkingTps : (typeof speed?.latestOutputTps === 'number' && Number.isFinite(speed.latestOutputTps) ? speed.latestOutputTps : (typeof speed?.latestTps === 'number' && Number.isFinite(speed.latestTps) ? speed.latestTps : null));
+const isModelGenerating = speed => Boolean(speed?.liveTiming?.isRunning && (speed?.liveStream || (speed?.liveTiming?.activeModelStartedAt && !speed?.liveTiming?.activeToolStartedAt)));
+
+function liveWorkingMetrics(speed, now = Date.now()) {
+  const baseTokens = typeof speed?.counts?.output === 'number' ? speed.counts.output : 0;
+  const lt = speed?.liveTiming, ls = speed?.liveStream;
+  const running = Boolean(lt?.isRunning);
+  const liveBytes = running && typeof ls?.bytes === 'number' && Number.isFinite(ls.bytes) && ls.bytes > 0 ? ls.bytes : 0;
+  const estLiveTokens = liveBytes > 0 ? Math.round(liveBytes / 3.7) : 0;
+  const hasBaseWorking = typeof speed?.workingSeconds === 'number' && Number.isFinite(speed.workingSeconds) && speed.workingSeconds > 0;
+  const baseSec = hasBaseWorking ? speed.workingSeconds : 0;
+  let sinceMs = lt?.liveWorkingSince ? Date.parse(lt.liveWorkingSince) - serverOffset : NaN;
+  if (!Number.isFinite(sinceMs) && ttftState.phase === 'waiting' && ttftState.waitStartMs > 0) sinceMs = ttftState.waitStartMs;
+  if (!Number.isFinite(sinceMs) && running) {
+    const fallbackStart = lt.activeToolStartedAt || lt.activeModelStartedAt;
+    if (fallbackStart) sinceMs = Date.parse(fallbackStart) - serverOffset;
+  }
+  const settledEndMs = lt?.lastSettledEndAt ? Date.parse(lt.lastSettledEndAt) - serverOffset : 0;
+  if (Number.isFinite(sinceMs) && Number.isFinite(settledEndMs) && settledEndMs > sinceMs) sinceMs = settledEndMs;
+  const extraSec = (running || ttftState.phase === 'waiting') && Number.isFinite(sinceMs) ? Math.max(0, (now - sinceMs) / 1000) : 0;
+  const missingHistoricalBase = baseTokens > 0 && !hasBaseWorking;
+  const totalSec = baseSec + extraSec;
+  const totalTok = baseTokens + estLiveTokens;
+  const avgTps = missingHistoricalBase
+    ? null
+    : (totalSec > 0 && totalTok > 0 && (hasBaseWorking || totalSec >= 0.5)
+      ? totalTok / totalSec
+      : (totalSec >= 5 && totalTok === 0 && (speed?.liveActivity?.retryAttempts > 0 || running) ? 0 : null));
+  let cycleTps = null;
+  if (running && ls?.hasFirstToken) {
+    const cycStart = lt.firstTokenWaitStartedAt ? Date.parse(lt.firstTokenWaitStartedAt) - serverOffset : (ls.startedAt ? Date.parse(ls.startedAt) - serverOffset : NaN);
+    const cycSec = Number.isFinite(cycStart) ? Math.max(0.5, (now - cycStart) / 1000) : 0;
+    if (estLiveTokens > 0 && cycSec >= 1) cycleTps = estLiveTokens / cycSec;
+  }
+  return { avgTps, cycleTps, totalSec, totalTok, extraSec, estLiveTokens };
+}
+
+function renderLiveTpsReadouts(now = Date.now()) {
+  if (!snapshot) return;
+  const speed = snapshot.speed;
+  const avg = effectiveAvgTps(speed), latest = effectiveLatestTps(speed);
+  const lw = speed && (speed.liveTiming?.isRunning || ttftState.phase === 'waiting') ? liveWorkingMetrics(speed, now) : null;
+  const liveSession = lw?.avgTps !== null && lw?.avgTps !== undefined ? lw.avgTps : avg;
+  const sessionVal = liveSession ?? latest;
+  const activeCycle = lw?.cycleTps !== null && lw?.cycleTps !== undefined ? lw.cycleTps : null;
+  if ($('strip-tps')) $('strip-tps').textContent = rate(sessionVal);
+  const lastVal = activeCycle !== null ? activeCycle : latest;
+  const lastTpsStr = typeof lastVal === 'number' ? rate(lastVal) : speed?.latestRateStatus === 'unreliable' ? t('timingUnreliable') : speed?.latestRateStatus === 'legacy' ? t('ratePending') : rate(lastVal);
+  const avgTpsStr = speed?.latestRateStatus === 'legacy' && liveSession === null ? t('ratePending') : rate(liveSession);
+  if ($('tps-last-avg')) $('tps-last-avg').textContent = `${lastTpsStr} / ${avgTpsStr}`;
+}
+
+function renderWorkBreakdown(now = Date.now()) {
+  const secEl = $('work-section'), stageEl = $('work-stage'), decodeEl = $('work-decode-tag'), track = $('work-track'), rowsEl = $('work-rows');
+  if (!secEl || !stageEl) return;
+  const speed = snapshot?.speed, lt = speed?.liveTiming, act = speed?.liveActivity;
+  const running = Boolean(lt?.isRunning), waitingOptimistic = ttftState.phase === 'waiting';
+  const liveStage = act?.stage || (running ? (speed?.liveStream?.hasFirstToken ? 'generating' : lt?.activeToolStartedAt ? 'other' : 'wait') : waitingOptimistic ? 'wait' : '');
+  if (liveStage) {
+    let stageStartMs = act?.startedAt ? Date.parse(act.startedAt) - serverOffset : NaN;
+    if (!Number.isFinite(stageStartMs) && waitingOptimistic && ttftState.waitStartMs > 0) stageStartMs = ttftState.waitStartMs;
+    if (!Number.isFinite(stageStartMs) && running) {
+      const fallback = lt?.activeToolStartedAt || lt?.activeModelStartedAt;
+      if (fallback) stageStartMs = Date.parse(fallback) - serverOffset;
+    }
+    const elapsedSec = Number.isFinite(stageStartMs) ? Math.max(0, (now - stageStartMs) / 1000) : null;
+    const durTxt = elapsedSec !== null ? ` (${shortSec(elapsedSec)})` : '';
+    let stageText = '';
+    if (liveStage === 'retry') {
+      const reason = formatErrText(act?.errKind, act?.errDetail);
+      const n = act?.retryAttempts || 1;
+      const base = act?.subStage === 'compacting' ? t('workStageCompactRetry', { n }) : t('workStageRetry', { n });
+      const extraTool = act?.tool && act.tool !== '/compact' ? ` · ${act.tool}` : '';
+      stageText = `${base}: ${reason}${extraTool}${durTxt}`;
+    } else {
+      const baseLbl = t(WORK_STAGE_KEYS[liveStage] || 'workStageOther');
+      const toolPart = act?.tool && act.tool !== '/compact' && liveStage !== 'compacting' ? ` · ${act.tool}` : '';
+      const cntTxt = (act?.activeToolCount || 0) > 1 ? ` ×${act.activeToolCount}` : '';
+      stageText = `${baseLbl}${toolPart}${cntTxt}${durTxt}`;
+    }
+    if (secEl.getAttribute('data-stage') !== liveStage) secEl.setAttribute('data-stage', liveStage);
+    if (stageEl.dataset.i18n) delete stageEl.dataset.i18n;
+    if (stageEl.textContent !== stageText) stageEl.textContent = stageText;
+  } else {
+    if (secEl.getAttribute('data-stage') !== '') secEl.setAttribute('data-stage', '');
+    if (stageEl.dataset.i18n !== 'workDetails') stageEl.dataset.i18n = 'workDetails';
+    const defTxt = t('workDetails');
+    if (stageEl.textContent !== defTxt) stageEl.textContent = defTxt;
+  }
+  const traceBox = $('work-trace-box'), prevFailEl = $('work-prev-fail'), traceList = $('work-trace-list');
+  const pf = speed?.previousFailure;
+  const traceItems = Array.isArray(speed?.recentTrace) ? speed.recentTrace : [];
+  const showTraceBox = Boolean(traceBox && (traceItems.length || pf) && (liveStage || pf || workExpanded || traceItems.some(it => it.status !== 'done')));
+  if (traceBox) {
+    if (traceBox.hidden !== !showTraceBox) traceBox.hidden = !showTraceBox;
+    if (showTraceBox) {
+      if (prevFailEl) {
+        const pfTxt = pf ? t('workPrevFail', { n: pf.count || 1, reason: formatErrText(pf.kind, pf.detail) }) : '';
+        if (prevFailEl.hidden !== !pfTxt) prevFailEl.hidden = !pfTxt;
+        if (prevFailEl.textContent !== pfTxt) prevFailEl.textContent = pfTxt;
+      }
+      if (traceList) {
+        const rowData = traceItems.map(it => {
+          let lbl = '';
+          if (it.kind === 'error') {
+            const base = it.status === 'running' ? t('workStageRetry', { n: it.attempt || 1 }) : t('traceAttempt', { n: it.attempt || 1 });
+            lbl = `${base}: ${formatErrText(it.errKind, it.errDetail)}${it.tool ? ` · ${it.tool}` : ''}`;
+          } else if (it.kind === 'compact') {
+            lbl = it.tool === '/compact' ? `${t('phaseCompacting')} (/compact)` : t('phaseCompacting');
+          } else if (it.kind === 'tool') {
+            const st = t(WORK_STAGE_KEYS[it.stage] || 'workStageOther');
+            lbl = it.tool ? `${it.tool} · ${st}` : st;
+          } else {
+            const st = t(WORK_STAGE_KEYS[it.stage] || 'workStageOther');
+            lbl = it.tool && it.tool !== 'tool_calls' ? `${st} · ${it.tool}` : st;
+          }
+          let dur = '';
+          if (it.status === 'running' && it.startedAt) {
+            const stMs = Date.parse(it.startedAt) - serverOffset;
+            const sec = Number.isFinite(stMs) ? Math.max(0, (now - stMs) / 1000) : null;
+            dur = sec !== null ? `${t('traceRunning')} ${shortSec(sec)}` : t('traceRunning');
+          } else if (typeof it.durationSec === 'number' && Number.isFinite(it.durationSec)) {
+            dur = it.status === 'error' ? `${t('traceError')} · ${shortSec(it.durationSec)}` : shortSec(it.durationSec);
+          } else {
+            dur = t(it.status === 'running' ? 'traceRunning' : it.status === 'error' ? 'traceError' : 'traceDone');
+          }
+          return { status: it.status || 'done', stage: it.stage || '', lbl, dur };
+        });
+        const sig = rowData.map(r => `${r.status}:${r.stage}:${r.lbl}:${r.dur}`).join('|') + '|' + language.language;
+        if (traceList.dataset.sig !== sig) {
+          traceList.dataset.sig = sig;
+          traceList.replaceChildren(...rowData.map(r => {
+            const row = document.createElement('div');
+            row.className = 'trace-row';
+            row.dataset.status = r.status;
+            if (r.stage) row.dataset.stage = r.stage;
+            const dt = document.createElement('i'); dt.className = 'trace-dot'; dt.setAttribute('aria-hidden', 'true');
+            const lb = document.createElement('span'); lb.className = 'trace-lbl'; lb.textContent = r.lbl; lb.title = r.lbl;
+            const du = document.createElement('span'); du.className = 'trace-dur'; du.textContent = r.dur;
+            row.append(dt, lb, du);
+            return row;
+          }));
+        }
+      }
+    }
+  }
+  const streamAvg = effectiveStreamAvgTps(speed);
+  const decodeRef = (running && typeof streamState.liveDecodeTps === 'number' && Number.isFinite(streamState.liveDecodeTps) && streamState.liveDecodeTps > 0) ? streamState.liveDecodeTps : streamAvg;
+  if (decodeEl) decodeEl.textContent = decodeRef !== null ? t('workDecodeTag', { value: rate(decodeRef) }) : (speed?.workingSeconds > 0 ? shortSec(speed.workingSeconds) : '');
+  if ((!workExpanded && !workPanelAnim) || !track || !rowsEl) return;
+  const lw = liveWorkingMetrics(speed, now);
+  const rawPhases = Array.isArray(speed?.workBreakdown?.phases) ? speed.workBreakdown.phases : [];
+  const byId = new Map(rawPhases.map(p => [p.id, { id: p.id, count: p.count || 0, seconds: p.seconds || 0, active: false }]));
+  if (liveStage && lw.extraSec > 0) {
+    const bucketId = liveStage === 'generating' || liveStage === 'tool-calling' ? 'output' : liveStage;
+    const prev = byId.get(bucketId) || { id: bucketId, count: 1, seconds: 0, active: true };
+    byId.set(bucketId, { ...prev, seconds: prev.seconds + lw.extraSec, count: Math.max(prev.count, 1), active: true });
+  } else if (liveStage) {
+    const bucketId = liveStage === 'generating' || liveStage === 'tool-calling' ? 'output' : liveStage;
+    if (byId.has(bucketId)) byId.get(bucketId).active = true;
+  }
+  const phases = [...byId.values()].filter(p => p.seconds > 0 || p.count > 0).sort((a, b) => b.seconds - a.seconds);
+  const totalPhaseSec = phases.reduce((s, p) => s + p.seconds, 0);
+  if (!phases.length) {
+    track.hidden = true;
+    rowsEl.replaceChildren();
+    return;
+  }
+  track.hidden = false;
+  const barDenom = totalPhaseSec > 0 ? totalPhaseSec : 1;
+  const barHtml = phases.filter(p => p.seconds > 0).map(p => {
+    const w = Math.max(0.8, Math.min(100, (p.seconds / barDenom) * 100));
+    const col = WORK_COLORS[p.id] || WORK_COLORS.other;
+    return `<i data-phase="${p.id}" style="width:${w.toFixed(2)}%;background:${col}" title="${t(WORK_LABELS[p.id] || 'phaseOther')}: ${language.elapsed(p.seconds)}"></i>`;
+  }).join('');
+  if (track.dataset.sig !== barHtml) { track.dataset.sig = barHtml; track.innerHTML = barHtml; }
+  const rowSig = phases.map(p => `${p.id}:${p.count}:${Math.round(p.seconds * 10)}:${p.active ? 1 : 0}`).join('|') + '|' + language.language;
+  if (rowsEl.dataset.sig !== rowSig) {
+    rowsEl.dataset.sig = rowSig;
+    rowsEl.replaceChildren(...phases.map(p => {
+      const pctVal = totalPhaseSec > 0 ? (p.seconds / totalPhaseSec) * 100 : 0;
+      const pctStr = pctVal >= 10 ? `${Math.round(pctVal)}%` : pctVal >= 0.1 ? `${pctVal.toFixed(1)}%` : '<0.1%';
+      const row = document.createElement('div');
+      row.className = 'work-row';
+      row.dataset.phase = p.id;
+      if (p.active) row.dataset.active = '1';
+      const sw = document.createElement('span'); sw.className = 'work-swatch'; sw.style.background = WORK_COLORS[p.id] || WORK_COLORS.other;
+      const nm = document.createElement('span'); nm.className = 'work-name'; nm.textContent = t(WORK_LABELS[p.id] || 'phaseOther');
+      const cn = document.createElement('span'); cn.className = 'work-cnt'; cn.textContent = p.count > 0 ? `×${p.count}` : '';
+      const sc = document.createElement('span'); sc.className = 'work-sec'; sc.textContent = language.elapsed(p.seconds);
+      const pc = document.createElement('span'); pc.className = 'work-pct'; pc.textContent = pctStr;
+      row.append(sw, nm, cn, sc, pc);
+      return row;
+    }));
+  }
+  syncWorkHoverHighlight();
+}
+
+function syncWorkHoverHighlight() {
+  const panel = $('work-panel');
+  if (!panel) return;
+  if (panel.getAttribute('data-hover-phase') !== workHoverPhase) {
+    if (workHoverPhase) panel.setAttribute('data-hover-phase', workHoverPhase);
+    else panel.removeAttribute('data-hover-phase');
+  }
+  for (const el of panel.querySelectorAll('#work-rows .work-row, #work-track > i')) {
+    const match = Boolean(workHoverPhase && el.dataset.phase === workHoverPhase);
+    if (match) { if (el.getAttribute('data-hovered') !== '1') el.setAttribute('data-hovered', '1'); }
+    else if (el.hasAttribute('data-hovered')) el.removeAttribute('data-hovered');
+  }
+}
+function setWorkHoverPhase(phase) {
+  const next = phase || '';
+  if (next === workHoverPhase) return;
+  workHoverPhase = next;
+  syncWorkHoverHighlight();
+}
+function setWorkPanelState(open, { immediate = false } = {}) {
+  const workToggle = $('work-toggle'), workPanel = $('work-panel'), inner = $('work-panel-inner');
+  if (!workToggle || !workPanel || !inner) return;
+  const startH = workPanel.getBoundingClientRect().height;
+  const startOp = Number.isFinite(parseFloat(getComputedStyle(workPanel).opacity)) ? parseFloat(getComputedStyle(workPanel).opacity) : (open ? 0 : 1);
+  if (workPanelAnim) { workPanelAnim.cancel(); workPanelAnim = null; }
+  workExpanded = Boolean(open);
+  localSet('ag-pulse-work-open', workExpanded ? '1' : '0');
+  workToggle.setAttribute('aria-expanded', String(workExpanded));
+  workPanel.dataset.open = String(workExpanded);
+  workPanel.setAttribute('aria-hidden', String(!workExpanded));
+  workPanel.inert = !workExpanded;
+  if (!workExpanded) setWorkHoverPhase('');
+  renderWorkBreakdown();
+  const fullH = inner.scrollHeight;
+  const endH = workExpanded ? fullH : 0;
+  if (immediate || reducedMotion.matches || !workPanel.animate || Math.abs(endH - startH) < 0.5) {
+    workPanel.style.height = workExpanded ? '' : '0px';
+    workPanel.style.opacity = workExpanded ? '1' : '0';
+    return;
+  }
+  const ratio = Math.min(1, Math.abs(endH - startH) / Math.max(1, fullH));
+  const dur = Math.max(110, Math.round(240 * Math.pow(ratio, 0.55)));
+  workPanel.style.height = `${endH}px`;
+  workPanel.style.opacity = workExpanded ? '1' : '0';
+  const anim = workPanel.animate(
+    [{ height: `${startH}px`, opacity: startOp }, { height: `${endH}px`, opacity: workExpanded ? 1 : 0 }],
+    { duration: dur, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+  );
+  workPanelAnim = anim;
+  anim.onfinish = () => {
+    if (workPanelAnim !== anim) return;
+    workPanelAnim = null;
+    workPanel.style.height = workExpanded ? '' : '0px';
+    workPanel.style.opacity = workExpanded ? '1' : '0';
+  };
+  anim.oncancel = () => { if (workPanelAnim === anim) workPanelAnim = null; };
+}
+
 function updateLiveTiming() {
+  const now = Date.now();
+  let expiredHold = false;
+  if (ttftState.phase === 'hold' && now >= ttftState.holdUntilMs) {
+    ttftState.phase = 'idle';
+    ttftState.holdValue = null;
+    ttftState.holdUntilMs = 0;
+    expiredHold = true;
+    rememberTtft(ttftState);
+  }
   const speed = snapshot?.speed, lt = speed?.liveTiming, running = Boolean(lt?.isRunning);
   const calc = (base, startedAt) => {
     const startMs = startedAt ? Date.parse(startedAt) : NaN;
     const active = Number.isFinite(startMs);
-    const extra = active ? Math.max(0, (Date.now() + serverOffset - startMs) / 1000) : 0;
+    const extra = active ? Math.max(0, (now + serverOffset - startMs) / 1000) : 0;
     const total = typeof base === 'number' && Number.isFinite(base) ? base + extra : (active ? extra : null);
     return { total, active };
   };
   const m = calc(speed?.modelSeconds, running ? lt?.activeModelStartedAt : null);
   const tl = calc(speed?.toolSeconds, running ? lt?.activeToolStartedAt : null);
+  const waitingTtft = ttftState.phase === 'waiting';
+  const holdingTtft = ttftState.phase === 'hold' && now < ttftState.holdUntilMs && typeof ttftState.holdValue === 'number' && Number.isFinite(ttftState.holdValue);
+  const liveWaitSec = waitingTtft ? Math.max(0, (now - ttftState.waitStartMs) / 1000) : null;
+  const ttftCell = $('ttft-cell'), ttftLbl = $('ttft-label');
+  const ttftKey = (waitingTtft || holdingTtft) ? 'firstToken' : 'ttft';
+  if (ttftLbl) {
+    if (ttftLbl.dataset.i18n !== ttftKey) ttftLbl.dataset.i18n = ttftKey;
+    ttftLbl.textContent = t(ttftKey);
+  }
+  ttftCell?.classList.toggle('ttft-waiting', waitingTtft);
+  ttftCell?.classList.toggle('ttft-landed', holdingTtft);
+  if ($('ttft')) $('ttft').textContent = language.elapsed(waitingTtft ? liveWaitSec : holdingTtft ? ttftState.holdValue : speed?.ttftSeconds);
   $('model-time').textContent = language.elapsed(m.total);
   $('tool-time').textContent = language.elapsed(tl.total);
   $('model-time-cell')?.classList.toggle('live-active', m.active);
   $('tool-time-cell')?.classList.toggle('live-active', tl.active);
+  if (running || waitingTtft || expiredHold) renderLiveTpsReadouts(now);
+  renderWorkBreakdown(now);
+  if (expiredHold) renderTpsChart();
 }
-const effectiveAvgTps = speed => typeof speed?.outputTps === 'number' && Number.isFinite(speed.outputTps) ? speed.outputTps : (typeof speed?.tps === 'number' && Number.isFinite(speed.tps) ? speed.tps : null);
-const effectiveLatestTps = speed => typeof speed?.latestOutputTps === 'number' && Number.isFinite(speed.latestOutputTps) ? speed.latestOutputTps : (typeof speed?.latestTps === 'number' && Number.isFinite(speed.latestTps) ? speed.latestTps : null);
-const isModelGenerating = speed => Boolean(speed?.liveTiming?.isRunning && (speed?.liveStream || (speed?.liveTiming?.activeModelStartedAt && !speed?.liveTiming?.activeToolStartedAt)));
 
 function seedTpsSeries(speed) {
-  if (!speed) return;
+  if (!speed) {
+    if (tpsSeries.length || tpsSeriesConvo) {
+      tpsSeries = []; tpsSeriesConvo = null; tpsChartHoverIdx = null;
+      streamState = { stepIdx: -1, samples: [], startedAtMs: 0, lastBytes: 0, lastByteAt: 0, lastPlotAt: 0, liveTps: null, liveDecodeTps: null, lastCompletedReqs: -1, lastHistSig: '' };
+    }
+    return;
+  }
   const cid = speed.conversationId || '';
+  const histSrc = speed.workingHistory?.length ? speed.workingHistory : (speed.tpsHistory || []);
+  const allowZero = Boolean(speed.workingHistory?.length);
+  const hist = histSrc.map(p => p?.tps).filter(n => typeof n === 'number' && Number.isFinite(n) && (allowZero ? n >= 0 : n > 0));
+  const histSig = hist.join(',');
+  const init = effectiveLatestTps(speed) ?? effectiveAvgTps(speed);
   if (tpsSeriesConvo !== cid) {
     tpsSeriesConvo = cid;
-    streamState = { stepIdx: -1, samples: [], startedAtMs: 0, lastBytes: 0, lastByteAt: 0, lastPlotAt: 0, liveTps: null, lastCompletedReqs: typeof speed.requests === 'number' ? speed.requests : 0 };
-    const hist = (speed.tpsHistory || []).map(p => p?.tps).filter(n => typeof n === 'number' && Number.isFinite(n) && n > 0);
+    streamState = { stepIdx: -1, samples: [], startedAtMs: 0, lastBytes: 0, lastByteAt: 0, lastPlotAt: 0, liveTps: null, liveDecodeTps: null, lastCompletedReqs: typeof speed.requests === 'number' ? speed.requests : 0, lastHistSig: histSig };
     if (hist.length) tpsSeries = hist.slice(-24);
-    else {
-      const init = effectiveLatestTps(speed) ?? effectiveAvgTps(speed);
-      tpsSeries = init !== null ? [init] : [];
-    }
-  } else if (!tpsSeries.length) {
-    const init = effectiveLatestTps(speed) ?? effectiveAvgTps(speed);
-    if (init !== null) tpsSeries = [init];
+    else tpsSeries = init !== null ? [init] : [];
+  } else if (hist.length && histSig !== streamState.lastHistSig && !isModelGenerating(speed)) {
+    streamState.lastHistSig = histSig;
+    tpsSeries = hist.slice(-24);
+  } else if (!hist.length && init === null && !isModelGenerating(speed)) {
+    tpsSeries = []; tpsChartHoverIdx = null;
+  } else if (!tpsSeries.length && init !== null) {
+    tpsSeries = [init];
   }
 }
 function syncCompletedTpsSample(speed) {
-  if (!speed) return;
+  if (!speed) { seedTpsSeries(null); return; }
   seedTpsSeries(speed);
   const reqs = typeof speed.requests === 'number' ? speed.requests : 0;
   if (streamState.lastCompletedReqs < 0) { streamState.lastCompletedReqs = reqs; return; }
   if (reqs > streamState.lastCompletedReqs) {
     streamState.lastCompletedReqs = reqs;
     streamState.liveTps = null;
+    streamState.liveDecodeTps = null;
     streamState.stepIdx = -1;
     streamState.samples = [];
-    const val = effectiveLatestTps(speed);
-    if (val !== null) { tpsSeries.push(Math.round(val * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift(); }
+    const histSrc = speed.workingHistory?.length ? speed.workingHistory : (speed.tpsHistory || []);
+    const allowZero = Boolean(speed.workingHistory?.length);
+    const hist = histSrc.map(p => p?.tps).filter(n => typeof n === 'number' && Number.isFinite(n) && (allowZero ? n >= 0 : n > 0));
+    if (hist.length) {
+      streamState.lastHistSig = hist.join(',');
+      tpsSeries = hist.slice(-24);
+    } else {
+      const val = effectiveLatestTps(speed);
+      if (val !== null) { tpsSeries.push(Math.round(val * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift(); }
+    }
   }
 }
 function sampleLiveStreamingTps() {
@@ -165,11 +589,14 @@ function sampleLiveStreamingTps() {
   const ls = speed?.liveStream;
   if (!speed || !isModelGenerating(speed) || !ls) {
     streamState.liveTps = null;
+    streamState.liveDecodeTps = null;
     streamState.stepIdx = -1;
     streamState.samples = [];
     return;
   }
   const now = Date.now();
+  const lw = liveWorkingMetrics(speed, now);
+  if (lw.cycleTps !== null) streamState.liveTps = lw.cycleTps;
   const stepIdx = ls.stepIndex ?? (speed.steps || 0);
   const bytes = typeof ls.bytes === 'number' && Number.isFinite(ls.bytes) && ls.bytes >= 0 ? ls.bytes : 0;
   if (streamState.stepIdx !== stepIdx) {
@@ -180,17 +607,20 @@ function sampleLiveStreamingTps() {
     streamState.lastBytes = bytes;
     streamState.lastByteAt = now;
     streamState.lastPlotAt = 0;
-    streamState.liveTps = null;
+    streamState.liveDecodeTps = null;
     streamState.samples = bytes > 0 && now - effectiveStart >= 1000
       ? [{ at: effectiveStart, bytes: 0 }, { at: now, bytes }]
       : [{ at: now, bytes }];
     if (bytes > 0 && now - effectiveStart >= 1000) {
       const raw = (bytes / 3.7) / ((now - effectiveStart) / 1000);
-      const avgRef = effectiveAvgTps(speed);
-      const cap = avgRef && avgRef > 0 ? Math.max(600, avgRef * 5) : 1200;
-      streamState.liveTps = Math.min(raw, cap);
+      const decRef = effectiveStreamAvgTps(speed);
+      const cap = decRef && decRef > 0 ? Math.max(600, decRef * 5) : 1200;
+      streamState.liveDecodeTps = Math.min(raw, cap);
+      streamState.liveTps = lw.cycleTps ?? lw.avgTps ?? streamState.liveDecodeTps;
       streamState.lastPlotAt = now;
-      tpsSeries.push(Math.round(streamState.liveTps * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift();
+      if (streamState.liveTps !== null) {
+        tpsSeries.push(Math.round(streamState.liveTps * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift();
+      }
     }
     return;
   }
@@ -209,33 +639,42 @@ function sampleLiveStreamingTps() {
     const dBytes = bytes - ref.bytes;
     if (spanSec >= 0.5 && dBytes > 0) {
       const winTps = (dBytes / 3.7) / spanSec;
-      const avgRef = effectiveAvgTps(speed);
-      const cap = avgRef && avgRef > 0 ? Math.max(600, avgRef * 5) : 1200;
+      const decRef = effectiveStreamAvgTps(speed);
+      const cap = decRef && decRef > 0 ? Math.max(600, decRef * 5) : 1200;
       const bounded = spanSec < 2.5 ? Math.min(winTps, cap) : winTps;
-      streamState.liveTps = streamState.liveTps !== null ? streamState.liveTps * 0.4 + bounded * 0.6 : bounded;
+      streamState.liveDecodeTps = streamState.liveDecodeTps !== null ? streamState.liveDecodeTps * 0.4 + bounded * 0.6 : bounded;
+      streamState.liveTps = lw.cycleTps ?? lw.avgTps ?? streamState.liveDecodeTps;
       if (now - streamState.lastPlotAt >= Math.max(350, sampleIntervalMs * 0.8)) {
         streamState.lastPlotAt = now;
-        tpsSeries.push(Math.round(streamState.liveTps * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift();
+        if (streamState.liveTps !== null) {
+          tpsSeries.push(Math.round(streamState.liveTps * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift();
+        }
       }
     }
     return;
   }
-  if (streamState.liveTps !== null && now - streamState.lastByteAt >= 4000) {
-    streamState.liveTps = null;
+  if (streamState.liveDecodeTps !== null && now - streamState.lastByteAt >= 4000) {
+    streamState.liveDecodeTps = null;
+    streamState.liveTps = lw.cycleTps;
   }
 }
 function renderTpsChart() {
-  const svgEl = $('tps-chart-svg'), emptyEl = $('tps-chart-empty');
+  const svgEl = $('tps-chart-svg'), emptyEl = $('tps-chart-empty'), hoverEl = $('tps-chart-hover');
   if (!svgEl || !emptyEl) return;
   const speed = snapshot?.speed;
   const avg = effectiveAvgTps(speed);
   const pts = tpsSeries;
+  const holdActive = ttftState.phase === 'hold' && Date.now() < ttftState.holdUntilMs && typeof ttftState.holdValue === 'number' && Number.isFinite(ttftState.holdValue);
+  const holdBadge = holdActive ? t('ttftLiveBadge', { value: language.elapsed(ttftState.holdValue) }) : '';
   if (!pts.length) {
     emptyEl.hidden = false;
     svgEl.innerHTML = '';
     $('tps-chart-peak').textContent = '—';
     $('tps-chart-avg-label').textContent = avg !== null ? `${t('tpsAvg')} ${rate(avg)}` : '—';
-    $('tps-chart-hover').textContent = '';
+    if (hoverEl) {
+      hoverEl.textContent = holdBadge;
+      if (holdActive) hoverEl.dataset.ttft = '1'; else delete hoverEl.dataset.ttft;
+    }
     return;
   }
   emptyEl.hidden = true;
@@ -257,7 +696,10 @@ function renderTpsChart() {
   const hoverPt = hoverIdx !== null ? coords[hoverIdx] : null;
   $('tps-chart-peak').textContent = `${t('tpsPeak')} ${rate(Math.max(...pts))}`;
   $('tps-chart-avg-label').textContent = avg !== null ? `${t('tpsAvg')} ${rate(avg)}` : '—';
-  $('tps-chart-hover').textContent = hoverIdx !== null ? `${rate(pts[hoverIdx])} tok/s` : '';
+  if (hoverEl) {
+    hoverEl.textContent = hoverIdx !== null ? `${rate(pts[hoverIdx])} tok/s` : holdBadge;
+    if (hoverIdx === null && holdActive) hoverEl.dataset.ttft = '1'; else delete hoverEl.dataset.ttft;
+  }
   svgEl.innerHTML = `<defs><linearGradient id="ag-panel-tps-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--pulse-accent)" stop-opacity="0.28"/><stop offset="100%" stop-color="var(--pulse-accent)" stop-opacity="0.02"/></linearGradient></defs>`
     + `<line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="var(--pulse-separator)" stroke-width="0.8"/>`
     + `<line x1="${padL}" y1="${midY}" x2="${W - padR}" y2="${midY}" stroke="var(--pulse-separator)" stroke-width="0.8" stroke-dasharray="2 3"/>`
@@ -274,16 +716,8 @@ function restartSampleTimer() {
   clearInterval(sampleTimer);
   sampleTimer = setInterval(() => {
     if (snapshot?.speed && isModelGenerating(snapshot.speed)) {
-      const prev = streamState.liveTps;
       sampleLiveStreamingTps();
-      if (streamState.liveTps !== prev) {
-        const speed = snapshot.speed, avgVal = effectiveAvgTps(speed), latestVal = effectiveLatestTps(speed);
-        const liveVal = typeof streamState.liveTps === 'number' && Number.isFinite(streamState.liveTps) && streamState.liveTps > 0 ? streamState.liveTps : null;
-        $('strip-tps').textContent = rate(liveVal !== null ? liveVal : (avgVal ?? latestVal));
-        const lastTpsStr = liveVal !== null ? rate(liveVal) : typeof latestVal === 'number' ? rate(latestVal) : speed?.latestRateStatus==='unreliable'?t('timingUnreliable'):speed?.latestRateStatus==='legacy'?t('ratePending'):rate(latestVal);
-        const avgTpsStr = speed?.latestRateStatus==='legacy'?t('ratePending'):rate(avgVal);
-        if ($('tps-last-avg')) $('tps-last-avg').textContent = `${lastTpsStr} / ${avgTpsStr}`;
-      }
+      renderLiveTpsReadouts();
       if (selectedCard === 'speed') renderTpsChart();
     }
   }, sampleIntervalMs);
@@ -348,19 +782,15 @@ function render() {
   if (group) select.value = group.id;
   for (const element of document.querySelectorAll('.group-name')) element.textContent = group ? groupLabel(group) : '—';
   renderQuota('5h','five'); renderQuota('weekly','week');
+  syncTtftState(speed);
   syncCompletedTpsSample(speed);
   sampleLiveStreamingTps();
-  const avgVal = effectiveAvgTps(speed), latestVal = effectiveLatestTps(speed);
-  const liveVal = isModelGenerating(speed) && typeof streamState.liveTps === 'number' && Number.isFinite(streamState.liveTps) && streamState.liveTps > 0 ? streamState.liveTps : null;
-  $('strip-tps').textContent = rate(liveVal !== null ? liveVal : (avgVal ?? latestVal));
+  const avgVal = effectiveAvgTps(speed);
   $('speed-tab').title=rate(avgVal)+' tok/s';
   $('session-steps').textContent = speed ? t('rounds',{rounds:speed.rounds,steps:speed.steps}) : '';
   $('strip-model').textContent = speed?.model || t('waitingRequest');
   $('strip-model').title=$('strip-model').textContent;
-  $('ttft').textContent = language.elapsed(speed?.ttftSeconds);
-  const lastTpsStr = liveVal !== null ? rate(liveVal) : typeof latestVal === 'number' ? rate(latestVal) : speed?.latestRateStatus==='unreliable'?t('timingUnreliable'):speed?.latestRateStatus==='legacy'?t('ratePending'):rate(latestVal);
-  const avgTpsStr = speed?.latestRateStatus==='legacy'?t('ratePending'):rate(avgVal);
-  if ($('tps-last-avg')) $('tps-last-avg').textContent = `${lastTpsStr} / ${avgTpsStr}`;
+  renderLiveTpsReadouts();
   $('token-detail').textContent = speed ? `${count(speed.counts.responseOutput)} / ${count(speed.counts.thinkingOutput)}` : '—';
   renderTpsChart();
   updateLiveTiming();
@@ -499,7 +929,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 window.addEventListener('pagehide',()=>preferences.dispose());
 window.addEventListener('pageshow',event=>{if(event.persisted)preferences=connectPreferences();});
 setInterval(updateCountdowns,1000);
-setInterval(()=>{if(snapshot?.speed?.liveTiming?.isRunning)updateLiveTiming();},200);
+setInterval(()=>{if(snapshot?.speed?.liveTiming?.isRunning||ttftState.phase!=='idle')updateLiveTiming();},100);
 for(const pill of document.querySelectorAll('.sample-pill')){
   pill.setAttribute('aria-pressed',String(Number(pill.dataset.sampleMs)===sampleIntervalMs));
   pill.addEventListener('click',()=>{
@@ -520,6 +950,22 @@ if(chartSvg){
     if(idx!==tpsChartHoverIdx){tpsChartHoverIdx=idx;renderTpsChart();}
   });
   chartSvg.addEventListener('pointerleave',()=>{if(tpsChartHoverIdx!==null){tpsChartHoverIdx=null;renderTpsChart();}});
+}
+const workToggle=$('work-toggle'),workPanel=$('work-panel');
+if(workToggle&&workPanel){
+  setWorkPanelState(workExpanded,{immediate:true});
+  workToggle.addEventListener('click',()=>setWorkPanelState(!workExpanded));
+  const workTrack=$('work-track'),workRows=$('work-rows');
+  const bindPhaseHover=container=>{
+    if(!container)return;
+    container.addEventListener('pointerover',e=>{
+      const el=e.target?.closest?.('[data-phase]');
+      setWorkHoverPhase(el?el.dataset.phase:'');
+    });
+    container.addEventListener('pointerleave',()=>setWorkHoverPhase(''));
+  };
+  bindPhaseHover(workTrack);
+  bindPhaseHover(workRows);
 }
 restartSampleTimer();
 if(window.__agPulseUsageFactory&&$('cache-card')){

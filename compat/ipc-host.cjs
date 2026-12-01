@@ -81,6 +81,9 @@ module.exports = function installAgPulseIpc(electron, authorities) {
         url.hostname='127.0.0.1'; url.pathname='/api/metrics';url.search='';
         if(input.conversationId)url.searchParams.set('conversationId',input.conversationId);
         if(input.force===true)url.searchParams.set('force','1');
+        if(input.preferCached===true)url.searchParams.set('preferCached','1');
+        if(input.sessionOnly===true)url.searchParams.set('sessionOnly','1');
+        if(input.forceSession===true)url.searchParams.set('forceSession','1');
         const req=http.get(url,res=>{
           let body='';res.setEncoding('utf8');
           res.on('data',chunk=>{body+=chunk;if(body.length>1048576)req.destroy(new Error('Metrics too large'));});

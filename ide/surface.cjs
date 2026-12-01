@@ -7,7 +7,8 @@ module.exports = function createIdeSurface() {
     // VS Code requires TrustedHTML and owns all permitted policies. Build this
     // plugin's fixed template using DOM operations, without adding a policy or
     // weakening the host CSP. Never pass model responses or host HTML here.
-    const tags=new Set('style div span button strong section dl dt dd p i svg path circle ellipse rect header h1 h2 nav footer table thead tbody tfoot tr th td label input select option'.split(' '));
+    const tags=new Set('style div span button strong section dl dt dd p i svg defs filter fegaussianblur lineargradient stop path line polyline polygon circle ellipse rect header h1 h2 nav footer table thead tbody tfoot tr th td label input select option'.split(' '));
+    const svgTags={lineargradient:'linearGradient',fegaussianblur:'feGaussianBlur'};
     const entities={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:'\u00a0'};
     const decode=s=>s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,(all,key)=>key[0]==='#'?String.fromCodePoint(parseInt(key.slice(key[1]?.toLowerCase()==='x'?2:1),key[1]?.toLowerCase()==='x'?16:10)):entities[key]||all);
     const fragment=document.createDocumentFragment(),stack=[fragment];let offset=0;
@@ -16,10 +17,10 @@ module.exports = function createIdeSurface() {
       if(match.index>offset)stack.at(-1).append(document.createTextNode(decode(markup.slice(offset,match.index))));
       const tag=match[1].toLowerCase(),closing=match[0][1]==='/';
       if(!tags.has(tag))throw Error('Unsupported dashboard template element');
-      if(closing){if(stack.length===1||stack.at(-1).localName!==tag)throw Error('Unbalanced dashboard template');stack.pop();}
+      if(closing){if(stack.length===1||stack.at(-1).localName.toLowerCase()!==tag)throw Error('Unbalanced dashboard template');stack.pop();}
       else{
-        const parent=stack.at(-1),svg=tag==='svg'||parent.namespaceURI==='http://www.w3.org/2000/svg';
-        const element=svg?document.createElementNS('http://www.w3.org/2000/svg',tag):document.createElement(tag);
+        const parent=stack.at(-1),parentNs=parent===fragment?target.namespaceURI:parent.namespaceURI,svg=tag==='svg'||parentNs==='http://www.w3.org/2000/svg';
+        const element=svg?document.createElementNS('http://www.w3.org/2000/svg',svgTags[tag]||tag):document.createElement(tag);
         const attrs=match[2]||'',attr=/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g;
         for(let a;(a=attr.exec(attrs));){
           const name=a[1];if(name==='/'||/^on/i.test(name)||/^(src|href|srcdoc)$/i.test(name))throw Error('Unsupported dashboard template attribute');
@@ -29,7 +30,7 @@ module.exports = function createIdeSurface() {
         if(tag==='style'){
           const end=markup.indexOf('</style>',token.lastIndex);if(end<0)throw Error('Unclosed dashboard style');
           element.textContent=markup.slice(token.lastIndex,end);token.lastIndex=end+8;
-        }else if(!match[0].endsWith('/>'))stack.push(element);
+        }else if(!/\/\s*>$/.test(match[0]))stack.push(element);
       }
       offset=token.lastIndex;
     }

@@ -14,7 +14,8 @@ const install=`window.__agPulseI18nFactory=${factories[0]};window.__agPulseTheme
 const html=await readFile(join(repo,'sidecars','panel','toolbar-preview.html'),'utf8');
 const conversation='11111111-1111-1111-1111-111111111111';
 const preferences={language:'en',languageGuideDismissed:true,revision:1};
-const metrics={connection:'live',groups:[],speed:{conversationId:conversation,counts:{},cache:null,context:null}};
+const baseMetrics={connection:'live',groups:[],speed:{conversationId:conversation,counts:{},cache:null,context:null}};
+let metrics=baseMetrics;
 const server=createServer((req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   if(!['/fixture','/inline-widget.js','/api/preferences','/api/metrics'].includes(path)){res.writeHead(404);res.end();return;}
@@ -30,7 +31,8 @@ const chip=(page,name)=>host(page).locator(`[data-card=${name}]`);
 const mini=(page,name)=>host(page).locator(`#${name}-mini`);
 const card=(page,name)=>host(page).locator(`#${name}-card`);
 const outside=page=>page.mouse.move(10,700);
-async function check(name,run,{realTimers=false}={}){
+async function check(name,run,{realTimers=false,initialMetrics=baseMetrics}={}){
+  metrics=initialMetrics;
   const page=await browser.newPage({viewport:{width:1100,height:850}});
   page.on('pageerror',error=>errors.push({case:name,message:error.message}));
   try{
@@ -129,6 +131,344 @@ try{
   await check('disposal cancels pending work',async page=>{
     await chip(page,'speed').hover();await page.clock.runFor(100);
     await page.evaluate(()=>window.__agPulseDispose());await page.clock.runFor(500);assert.equal(await host(page).count(),0);
+  });
+  await check('first token wait switches Avg TTFT to highlighted First Token stopwatch, holds TTFT on TPS chart, then restores Avg TTFT',async page=>{
+    await chip(page,'speed').click();
+    assert.equal(await card(page,'speed').isVisible(),true);
+    const ttftCell=host(page).locator('#ttft-cell');
+    const ttftLabel=host(page).locator('#ttft-label');
+    const ttftVal=host(page).locator('#ttft');
+    const chartHover=host(page).locator('#tps-chart-hover');
+    await ttftVal.filter({hasText:'1.20s'}).waitFor();
+    assert.equal(await ttftLabel.textContent(),'Avg TTFT');
+    assert.equal(await ttftCell.evaluate(el=>el.classList.contains('ttft-waiting')||el.classList.contains('ttft-landed')),false);
+    assert.equal(await chartHover.textContent(),'');
+
+    const nowMs=await page.evaluate(()=>Date.now());
+    metrics={
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:2,steps:4,requests:2,measuredRequests:2,
+        tps:82,outputTps:82,latestOutputTps:85,tpsHistory:[{tps:80,duration:3},{tps:85,duration:4}],
+        modelSeconds:6,toolSeconds:1,ttftSeconds:1.2,latestTtftSeconds:1.1,
+        counts:{responseOutput:200,thinkingOutput:100},cache:null,context:null,
+        liveTiming:{isRunning:true,activeModelStartedAt:new Date(nowMs-200).toISOString(),activeToolStartedAt:null,waitingFirstToken:true,firstTokenWaitStartedAt:new Date(nowMs-200).toISOString(),waitingRequestKey:'req-after:3'},
+        liveStream:{stepIndex:4,startedAt:new Date(nowMs-200).toISOString(),bytes:0,hasFirstToken:false,firstTokenSeconds:null},
+      },
+    };
+    await page.clock.runFor(3000);
+    await ttftLabel.filter({hasText:'First Token'}).waitFor();
+    assert.equal(await ttftCell.evaluate(el=>el.classList.contains('ttft-waiting')&&!el.classList.contains('ttft-landed')),true);
+    const tick1=parseFloat(await ttftVal.textContent());
+    await page.clock.runFor(400);
+    const tick2=parseFloat(await ttftVal.textContent());
+    assert.ok(tick2>=tick1+0.35,`Expected stopwatch to advance over 400ms, got ${tick1} -> ${tick2}`);
+
+    const tokenNowMs=await page.evaluate(()=>Date.now());
+    metrics={
+      ...metrics,
+      speed:{
+        ...metrics.speed,
+        liveTiming:{isRunning:true,activeModelStartedAt:new Date(nowMs-200).toISOString(),activeToolStartedAt:null,waitingFirstToken:false,firstTokenWaitStartedAt:null,waitingRequestKey:null},
+        liveStream:{stepIndex:4,startedAt:new Date(tokenNowMs).toISOString(),bytes:64,hasFirstToken:true,firstTokenSeconds:2.45},
+      },
+    };
+    await page.clock.runFor(1000);
+    await chartHover.filter({hasText:'TTFT 2.45s'}).waitFor();
+    assert.equal(await ttftLabel.textContent(),'First Token');
+    assert.equal(await ttftVal.textContent(),'2.45s');
+    assert.equal(await ttftCell.evaluate(el=>el.classList.contains('ttft-landed')&&!el.classList.contains('ttft-waiting')),true);
+    assert.equal(await chartHover.getAttribute('data-ttft'),'1');
+
+    // Request completes mid-hold with upstream timeToFirstToken = 2.40s and session avg = 1.60s
+    metrics={
+      ...metrics,
+      speed:{
+        ...metrics.speed,
+        requests:3,measuredRequests:3,ttftSeconds:1.6,latestTtftSeconds:2.4,
+        liveTiming:{isRunning:false,activeModelStartedAt:null,activeToolStartedAt:null,waitingFirstToken:false,firstTokenWaitStartedAt:null,waitingRequestKey:null},
+        liveStream:null,
+      },
+    };
+    await page.clock.runFor(1000);
+    await ttftVal.filter({hasText:'2.40s'}).waitFor();
+    assert.equal(await ttftLabel.textContent(),'First Token');
+    assert.equal(await chartHover.textContent(),'TTFT 2.40s');
+
+    // Advance past remaining 2.8s of the 3.8s hold window while idle -> must revert to Avg TTFT and clear chart badge
+    await page.clock.runFor(2900);
+    assert.equal(await ttftLabel.textContent(),'Avg TTFT');
+    assert.equal(await ttftVal.textContent(),'1.60s');
+    assert.equal(await ttftCell.evaluate(el=>el.classList.contains('ttft-waiting')||el.classList.contains('ttft-landed')),false);
+    assert.equal(await chartHover.textContent(),'');
+    assert.equal(await chartHover.getAttribute('data-ttft'),null);
+  },{
+    initialMetrics:{
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:1,steps:2,requests:2,measuredRequests:2,
+        tps:82,outputTps:82,latestOutputTps:85,tpsHistory:[{tps:80,duration:3},{tps:85,duration:4}],
+        modelSeconds:6,toolSeconds:1,ttftSeconds:1.2,latestTtftSeconds:1.1,
+        counts:{responseOutput:200,thinkingOutput:100},cache:null,context:null,
+        liveTiming:{isRunning:false,activeModelStartedAt:null,activeToolStartedAt:null,waitingFirstToken:false,firstTokenWaitStartedAt:null,waitingRequestKey:null},
+        liveStream:null,
+      },
+    },
+  });
+  await check('composer Stop button triggers highlighted First Token stopwatch immediately even before backend status flips',async page=>{
+    await chip(page,'speed').click();
+    const ttftCell=host(page).locator('#ttft-cell');
+    const ttftLabel=host(page).locator('#ttft-label');
+    const ttftVal=host(page).locator('#ttft');
+    await ttftVal.filter({hasText:'1.20s'}).waitFor();
+    assert.equal(await ttftLabel.textContent(),'Avg TTFT');
+
+    // Simulate user sending message: composer Send button turns into red square Stop button while backend still temporarily reports IDLE
+    await page.evaluate(()=>{
+      const btn=document.querySelector('.send');
+      btn.setAttribute('aria-label','');
+      btn.innerHTML='<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#ef4444"></span>';
+    });
+    await page.clock.runFor(20);
+    assert.equal(await ttftLabel.textContent(),'First Token');
+    assert.equal(await ttftCell.evaluate(el=>el.classList.contains('ttft-waiting')),true);
+    const t0=parseFloat(await ttftVal.textContent());
+    await page.clock.runFor(500);
+    const t1=parseFloat(await ttftVal.textContent());
+    assert.ok(t1>=t0+0.4,`Optimistic First Token stopwatch must keep ticking while red Stop square is visible: ${t0} -> ${t1}`);
+  },{
+    initialMetrics:{
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:3,steps:6,requests:3,measuredRequests:3,
+        tps:95,outputTps:95,latestOutputTps:92,tpsHistory:[{tps:95,duration:4}],
+        modelSeconds:12,toolSeconds:2,ttftSeconds:1.2,latestTtftSeconds:1.1,
+        counts:{responseOutput:300,thinkingOutput:120},cache:null,context:null,
+        liveTiming:{isRunning:false,activeModelStartedAt:null,activeToolStartedAt:null,waitingFirstToken:false,firstTokenWaitStartedAt:null,waitingRequestKey:null},
+        liveStream:null,
+      },
+    },
+  });
+  await check('switching to another conversation and returning preserves waiting First Token stopwatch without resetting',async page=>{
+    const convoB='22222222-2222-2222-2222-222222222222';
+    const baseAt=await page.evaluate(()=>Date.now());
+    const waitingMetrics={
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:2,steps:4,requests:2,measuredRequests:2,
+        tps:90,outputTps:90,workingTps:30,latestWorkingTps:28,workingSeconds:10,
+        modelSeconds:6,toolSeconds:1,ttftSeconds:1.2,latestTtftSeconds:1.1,
+        counts:{output:300,responseOutput:200,thinkingOutput:100},cache:null,context:null,
+        liveTiming:{isRunning:true,activeModelStartedAt:new Date(baseAt-5000).toISOString(),activeToolStartedAt:null,waitingFirstToken:true,firstTokenWaitStartedAt:new Date(baseAt-5000).toISOString(),waitingRequestKey:'req-after:3'},
+        liveActivity:{stage:'wait',startedAt:new Date(baseAt-5000).toISOString(),waitSince:new Date(baseAt-5000).toISOString(),retryAttempts:0,activeToolCount:0,streamBytes:0},
+        liveStream:null,
+      },
+    };
+    const idleB={
+      connection:'live',groups:[],
+      speed:{conversationId:convoB,rounds:1,steps:2,requests:1,measuredRequests:1,tps:50,outputTps:50,workingTps:25,latestWorkingTps:25,workingSeconds:4,modelSeconds:2,toolSeconds:0,ttftSeconds:1,latestTtftSeconds:1,counts:{output:100,responseOutput:100,thinkingOutput:0},cache:null,context:null,liveTiming:{isRunning:false},liveStream:null},
+    };
+    metrics=waitingMetrics;
+    await chip(page,'speed').click();
+    await page.clock.runFor(3000);
+    await host(page).locator('#ttft-label').filter({hasText:'First Token'}).waitFor();
+    const beforeSwitch=parseFloat(await host(page).locator('#ttft').textContent());
+    assert.ok(beforeSwitch>=7.5,`Expected >=7.5s wait elapsed, got ${beforeSwitch}`);
+
+    // Switch away to idle conversation B
+    metrics=idleB;
+    await page.evaluate(id=>history.pushState({},'', '/c/'+id),convoB);
+    await page.clock.runFor(1500);
+    assert.equal(await host(page).locator('#ttft-label').textContent(),'Avg TTFT');
+
+    // Switch back to conversation A (even before backend returns fresh poll!)
+    metrics=waitingMetrics;
+    await page.evaluate(id=>history.pushState({},'', '/c/'+id),conversation);
+    await page.clock.runFor(1200);
+    await chip(page,'speed').click();
+    await host(page).locator('#ttft-label').filter({hasText:'First Token'}).waitFor();
+    const afterReturn=parseFloat(await host(page).locator('#ttft').textContent());
+    assert.ok(afterReturn>=beforeSwitch+1.0,`Stopwatch reset on conversation switch back! before=${beforeSwitch}, after=${afterReturn}`);
+  });
+  await check('Working details panel shows retry stage, comprehensive TPS vs Decode, and toggles smoothly',async page=>{
+    const baseAt=await page.evaluate(()=>Date.now());
+    metrics={
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:2,steps:6,requests:2,measuredRequests:2,
+        tps:160,outputTps:160,latestOutputTps:155,
+        workingTps:24,latestWorkingTps:18,workingSeconds:40,
+        workingHistory:[{tps:30,duration:15,tokens:450},{tps:18,duration:25,tokens:450}],
+        workBreakdown:{
+          totalSeconds:40,outputTokens:900,streamSeconds:5.6,streamTps:160,
+          phases:[{id:'retry',count:3,seconds:24},{id:'wait',count:2,seconds:4},{id:'thinking',count:2,seconds:3.6},{id:'output',count:2,seconds:2},{id:'edit',count:2,seconds:6.4}],
+        },
+        modelSeconds:9.6,toolSeconds:6.4,ttftSeconds:2,latestTtftSeconds:2,
+        counts:{output:900,responseOutput:450,thinkingOutput:450},cache:null,context:null,
+        liveTiming:{isRunning:true,activeModelStartedAt:new Date(baseAt-2000).toISOString(),activeToolStartedAt:null,waitingFirstToken:true,firstTokenWaitStartedAt:new Date(baseAt-4000).toISOString(),waitingRequestKey:'req-after:5',liveWorkingSince:new Date(baseAt-2000).toISOString()},
+        liveActivity:{stage:'retry',startedAt:new Date(baseAt-2000).toISOString(),waitSince:new Date(baseAt-4000).toISOString(),retryAttempts:3,activeToolCount:0,streamBytes:0},
+        liveStream:null,
+      },
+    };
+    await chip(page,'speed').click();
+    await page.clock.runFor(3000);
+    assert.equal(await host(page).locator('#work-section').getAttribute('data-stage'),'retry');
+    assert.match(await host(page).locator('#work-stage').textContent(),/Retry #3/);
+    assert.match(await host(page).locator('#work-decode-tag').textContent(),/Decode 160\.0/);
+    const heroVal=parseFloat(await host(page).locator('#speed-hero-tps').textContent());
+    assert.ok(heroVal>10&&heroVal<30,`Hero TPS must reflect end-to-end Working TPS (<30), not 160.0 decode: got ${heroVal}`);
+    await host(page).locator('#work-toggle').click();
+    await host(page).locator('#work-panel[data-open="true"]').waitFor();
+    await page.clock.runFor(280);
+    assert.ok(await host(page).locator('#work-rows .work-row').count()>=5);
+    assert.equal(await host(page).locator('#work-compare').count(),0);
+    const rowsBox=await host(page).locator('#work-rows').boundingBox();
+    const trackBox=await host(page).locator('#work-track').boundingBox();
+    assert.ok(trackBox.y>=rowsBox.y+rowsBox.height-2,'Proportion bar must sit at the bottom of working details');
+    await host(page).locator('#work-track i[data-phase="edit"]').hover();
+    assert.equal(await host(page).locator('#work-panel').getAttribute('data-hover-phase'),'edit');
+    assert.equal(await host(page).locator('#work-rows .work-row[data-phase="edit"]').getAttribute('data-hovered'),'1');
+    await outside(page);
+    await host(page).locator('#work-toggle').click();
+    await page.clock.runFor(60);
+    // Interrupt mid-collapse and re-expand cleanly
+    await host(page).locator('#work-toggle').click();
+    await host(page).locator('#work-panel[data-open="true"]').waitFor();
+    await page.clock.runFor(260);
+    await host(page).locator('#work-toggle').click();
+    await host(page).locator('#work-panel[data-open="false"]').waitFor();
+  });
+  await check('Working details expands upward while keeping toggle locked under cursor and is interruptible',async page=>{
+    await page.evaluate(()=>{const c=document.querySelector('.rounded-composer');if(c)c.style.marginTop='540px';});
+    await page.waitForTimeout(100);
+    await chip(page,'speed').click();
+    await card(page,'speed').waitFor();
+    await page.waitForTimeout(350);
+    assert.equal(await card(page,'speed').getAttribute('data-side'),'above');
+    const toggleBefore=await host(page).locator('#work-toggle').boundingBox();
+    const cardBefore=await card(page,'speed').boundingBox();
+    await host(page).locator('#work-toggle').click();
+    // Mid-flight check: toggle stays stationary even halfway through animation!
+    await page.waitForTimeout(80);
+    const toggleMid=await host(page).locator('#work-toggle').boundingBox();
+    assert.ok(Math.abs(toggleMid.y-toggleBefore.y)<2,`Toggle moved mid-animation: before=${toggleBefore.y}, mid=${toggleMid.y}`);
+    // Interrupt mid-flight -> collapse -> immediately re-open!
+    await host(page).locator('#work-toggle').click();
+    await page.waitForTimeout(60);
+    await host(page).locator('#work-toggle').click();
+    await page.waitForTimeout(320);
+    const toggleAfter=await host(page).locator('#work-toggle').boundingBox();
+    const cardAfter=await card(page,'speed').boundingBox();
+    assert.ok(cardAfter.y<cardBefore.y-30,`Card must expand upward: before.y=${cardBefore.y}, after.y=${cardAfter.y}`);
+    assert.ok(Math.abs(toggleAfter.y-toggleBefore.y)<2,`Work toggle must stay stationary under cursor: before=${toggleBefore.y}, after=${toggleAfter.y}`);
+  },{
+    realTimers:true,
+    initialMetrics:{
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:2,steps:6,requests:2,measuredRequests:2,
+        tps:140,outputTps:140,workingTps:45,latestWorkingTps:42,workingSeconds:20,
+        workingHistory:[{tps:45,duration:20,tokens:900}],
+        workBreakdown:{totalSeconds:20,outputTokens:900,streamSeconds:6.4,streamTps:140,phases:[{id:'wait',count:2,seconds:4},{id:'thinking',count:2,seconds:5},{id:'output',count:2,seconds:4},{id:'edit',count:2,seconds:7}]},
+        modelSeconds:13,toolSeconds:7,ttftSeconds:2,latestTtftSeconds:2,
+        counts:{output:900,responseOutput:500,thinkingOutput:400},cache:null,context:null,
+        liveTiming:{isRunning:false},liveActivity:null,liveStream:null,
+      },
+    },
+  });
+  await check('live anchor pill beside host Compacting/Working, clock morph with odometer counter, and trace box on click',async page=>{
+    const baseAt=await page.evaluate(()=>Date.now());
+    await page.evaluate(()=>{
+      const p=document.querySelector('.project');
+      if(p){const s=document.createElement('span');s.id='host-compacting-status';s.style.cssText='display:inline-block;margin:8px 0;font-size:12px;';s.textContent='Compacting · 11m 15s';p.append(s);}
+    });
+    metrics={
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:3,steps:10,requests:2,measuredRequests:2,
+        tps:120,outputTps:120,latestOutputTps:115,
+        workingTps:18.5,latestWorkingTps:12,workingSeconds:120,
+        workingHistory:[{tps:25,duration:60,tokens:1500},{tps:12,duration:60,tokens:720}],
+        workBreakdown:{totalSeconds:120,outputTokens:2220,streamSeconds:18.5,streamTps:120,phases:[{id:'retry',count:1,seconds:80},{id:'wait',count:2,seconds:20},{id:'output',count:2,seconds:20}]},
+        modelSeconds:20,toolSeconds:20,ttftSeconds:10,latestTtftSeconds:10,
+        counts:{output:2220,responseOutput:1200,thinkingOutput:1020},cache:null,context:null,
+        liveTiming:{isRunning:true,activeModelStartedAt:new Date(baseAt-605000).toISOString(),activeToolStartedAt:null,waitingFirstToken:true,firstTokenWaitStartedAt:new Date(baseAt-605000).toISOString(),waitingRequestKey:'req-after:9',liveWorkingSince:new Date(baseAt-5000).toISOString()},
+        liveActivity:{stage:'retry',subStage:'compacting',tool:'/compact',startedAt:new Date(baseAt-5000).toISOString(),waitSince:new Date(baseAt-605000).toISOString(),retryAttempts:1,errKind:'stream-timeout',errDetail:'10m0s',activeToolCount:0,streamBytes:0},
+        previousFailure:{count:2,kind:'conn-closed',detail:'wsasend',lastAt:new Date(baseAt-900000).toISOString()},
+        recentTrace:[
+          {kind:'compact',stage:'compacting',tool:'/compact',status:'running',startedAt:new Date(baseAt-605000).toISOString()},
+          {kind:'error',stage:'retry',status:'error',source:'log',attempt:1,errKind:'stream-timeout',errDetail:'10m0s',completedAt:new Date(baseAt-5000).toISOString(),durationSec:600},
+          {kind:'error',stage:'retry',status:'running',tool:'/compact',attempt:2,errKind:'stream-timeout',errDetail:'10m0s',startedAt:new Date(baseAt-5000).toISOString()},
+        ],
+        liveStream:null,
+      },
+    };
+    await page.clock.runFor(4200);
+    await host(page).locator('#live-anchor-pill:not([hidden])').waitFor();
+    assert.equal(await host(page).locator('#live-anchor-pill').getAttribute('data-stage'),'retry');
+    assert.match(await host(page).locator('#live-anchor-text').textContent(),/Compacting.*Retry #1.*Stream idle timeout/i);
+    assert.equal(await host(page).locator('#strip-live-tag').count(),0,'Abrupt strip-live-tag capsule must be removed');
+    assert.equal(await chip(page,'speed').getAttribute('data-mode'),'ttft');
+    assert.equal(await chip(page,'speed').getAttribute('data-stage'),'retry');
+    assert.equal(await host(page).locator('#speed-unit-reel').getAttribute('data-mode'),'ttft');
+    assert.ok(await host(page).locator('#tps-odo .odo-digit').count()>=3,'Odometer digit reels must render');
+    const waitStr1=await host(page).locator('#tps').textContent();
+    assert.equal(waitStr1.includes('.'),false,`Waiting time must show integer seconds without decimal: got ${waitStr1}`);
+    const waitT1=Number(waitStr1);
+    await page.clock.runFor(1200);
+    const waitT2=Number(await host(page).locator('#tps').textContent());
+    assert.ok(waitT2>=waitT1+1,`Odometer TTFT counter must tick up by whole seconds: ${waitT1} -> ${waitT2}`);
+    const statusBox=await page.locator('#host-compacting-status').boundingBox();
+    const pillBox=await host(page).locator('#live-anchor-pill').boundingBox();
+    assert.ok(pillBox.x>=statusBox.x+statusBox.width,'Anchor pill must sit to the right of host Compacting text');
+    assert.ok(Math.abs((pillBox.y+pillBox.height/2)-(statusBox.y+statusBox.height/2))<16,'Anchor pill must align vertically with host Compacting text');
+
+    await chip(page,'speed').hover();await page.clock.runFor(250);
+    assert.match(await host(page).locator('#mini-speed-live').textContent(),/Stream idle timeout/);
+    await outside(page);await page.clock.runFor(150);
+
+    await host(page).locator('#live-anchor-pill').click();
+    await card(page,'speed').waitFor();
+    assert.equal(await host(page).locator('#live-anchor-pill').isVisible(),false);
+    await host(page).locator('#work-panel[data-open="true"]').waitFor();
+    await host(page).locator('#work-trace-box:not([hidden])').waitFor();
+    assert.match(await host(page).locator('#work-prev-fail').textContent(),/wsasend/i);
+    assert.ok(await host(page).locator('#work-trace-list .trace-row').count()>=3);
+    assert.match(await host(page).locator('#work-trace-list').textContent(),/10m0s/);
+
+    // First token arrives -> chip smoothly morphs back to speedometer + tok/s
+    metrics={
+      ...metrics,
+      speed:{
+        ...metrics.speed,
+        liveTiming:{isRunning:true,activeModelStartedAt:new Date(baseAt-605000).toISOString(),activeToolStartedAt:null,waitingFirstToken:false,firstTokenWaitStartedAt:new Date(baseAt-605000).toISOString(),waitingRequestKey:null},
+        liveActivity:{stage:'generating',startedAt:new Date(baseAt).toISOString(),retryAttempts:0,activeToolCount:0,streamBytes:240},
+        liveStream:{stepIndex:10,startedAt:new Date(baseAt-1000).toISOString(),bytes:240,hasFirstToken:true,ttftSeconds:605},
+      },
+    };
+    await page.clock.runFor(3500);
+    assert.equal(await chip(page,'speed').getAttribute('data-mode'),'tps');
+    assert.equal(await host(page).locator('#speed-unit-reel').getAttribute('data-mode'),'tps');
+  });
+  await check('legacy saved session without workingSeconds never divides historical total tokens by new wait seconds',async page=>{
+    const baseAt=await page.evaluate(()=>Date.now());
+    metrics={
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:80,steps:400,requests:80,measuredRequests:80,
+        tps:102.0,outputTps:102.0,latestTps:98.5,
+        modelSeconds:202416,toolSeconds:65905,ttftSeconds:4.2,
+        counts:{output:3549215,responseOutput:2000000,thinkingOutput:1549215},
+        cache:null,context:null,restoredFromHistory:true,
+        liveTiming:{isRunning:true,activeModelStartedAt:new Date(baseAt-10000).toISOString(),activeToolStartedAt:null,waitingFirstToken:true,firstTokenWaitStartedAt:new Date(baseAt-10000).toISOString(),waitingRequestKey:'req-after:399'},
+        liveStream:null,
+      },
+    };
+    await page.clock.runFor(3500);
+    await chip(page,'speed').click();
+    await card(page,'speed').waitFor();
+    const hero=await host(page).locator('#speed-hero-tps').textContent();
+    assert.equal(hero,'102.0',`Legacy session without workingSeconds must keep historical Avg 102.0 instead of dividing 3.55M tokens by wait seconds: got ${hero}`);
   });
   await check('detachment with native browser timers has no popover exception',async page=>{
     // Same reproducer that failed on PR c8a26a4, without a mocked clock.

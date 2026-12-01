@@ -139,3 +139,46 @@ test('chatModel strips redundant messageId and duplicate model enums while prese
  assert.deepEqual(trajectoryMetrics(projected),trajectoryMetrics(sample));
  assert.deepEqual(usageRecords(projected,id),usageRecords(sample,id));
 });
+test('retains thinkingDuration, toolCall.name, and ERROR_MESSAGE createdAt without leaking USER_INPUT metadata or private args',()=>{
+ const raw={trajectory:{cascadeId:id,steps:[
+  {type:'CORTEX_STEP_TYPE_USER_INPUT',metadata:{createdAt:'2026-12-01T10:00:00Z'},userInput:{text:'PRIVATE USER PROMPT'}},
+  {type:'CORTEX_STEP_TYPE_ERROR_MESSAGE',metadata:{createdAt:'2026-12-01T10:05:00Z',extra:'PRIVATE_ERR'},errorMessage:{error:{shortError:'PRIVATE STREAM TIMEOUT'}}},
+  {type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',metadata:{createdAt:'2026-12-01T10:05:01Z',viewableAt:'2026-12-01T10:05:06Z',finishedGeneratingAt:'2026-12-01T10:05:16Z'},
+   plannerResponse:{thinkingDuration:'10s',thinking:'PRIVATE THINKING',response:'PRIVATE REPLY',toolCalls:[{id:'c1',name:'edit_file',argumentsJson:'{"path":"C:/secret.txt"}'}]}},
+  {type:'CORTEX_STEP_TYPE_GENERIC',status:'CORTEX_STEP_STATUS_RUNNING',metadata:{startedAt:'2026-12-01T10:05:16Z',toolCall:{name:'edit_file',argumentsJson:'SECRET'}}},
+ ],generatorMetadata:[
+  {stepIndices:[2],chatModel:{modelDisplayName:'Gemini 4 Carbon',streamingDuration:'10s',timeToFirstToken:'5s',
+   usage:{inputTokens:'100',outputTokens:'400',responseOutputTokens:'200',thinkingOutputTokens:'200',apiProvider:'API_PROVIDER_GOOGLE_GEMINI',responseId:'tj1'}}},
+ ]},numTotalSteps:4,numTotalGeneratorMetadata:1,status:'CASCADE_RUN_STATUS_RUNNING',lastUserInputTime:'2026-12-01T10:00:00Z'};
+ const projected=project(JSON.stringify(raw),13);
+ assert.ok(!JSON.stringify(projected).includes('PRIVATE'));
+ assert.ok(!JSON.stringify(projected).includes('secret.txt'));
+ assert.equal(projected.trajectory.steps[0].metadata,undefined);
+ assert.deepEqual(projected.trajectory.steps[1].metadata,{createdAt:'2026-12-01T10:05:00Z'});
+ assert.equal(projected.trajectory.steps[2].plannerResponse.thinkingDuration,'10s');
+ assert.equal(projected.trajectory.steps[3].metadata.toolCall.name,'edit_file');
+ assert.deepEqual(trajectoryMetrics(projected).workBreakdown,trajectoryMetrics(raw).workBreakdown);
+ assert.equal(trajectoryMetrics(projected).liveActivity.stage,'edit');
+});
+test('projects sanitized ERROR_MESSAGE classifications and compact SYSTEM_MESSAGE flags without retaining secrets',()=>{
+ const raw={trajectory:{cascadeId:id,steps:[
+  {type:'CORTEX_STEP_TYPE_USER_INPUT',metadata:{createdAt:'2026-12-01T14:00:00Z'},userInput:{items:[{text:'/compact'}]}},
+  {type:'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',status:'CORTEX_STEP_STATUS_DONE',systemMessage:{message:'/compact SECRET_NOTE'}},
+  {type:'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',status:'CORTEX_STEP_STATUS_DONE',systemMessage:{message:'normal SECRET_SYSTEM_NOTE'}},
+  {type:'CORTEX_STEP_TYPE_ERROR_MESSAGE',metadata:{createdAt:'2026-12-01T14:10:00Z'},errorMessage:{error:{userErrorMessage:'stream idle timeout (10m0s) calling https://secret-internal.example/v1?token=SECRET_KEY',shortError:'stream idle timeout (10m0s)'}}},
+  {type:'CORTEX_STEP_TYPE_ERROR_MESSAGE',metadata:{createdAt:'2026-12-01T14:11:00Z'},errorMessage:{error:{shortError:'wsasend: An existing connection was forcibly closed by the remote host SECRET_HOST'}}},
+ ],generatorMetadata:[]},status:'CASCADE_RUN_STATUS_IDLE'};
+ const projected=project(JSON.stringify(raw),19);
+ const s=JSON.stringify(projected);
+ assert.equal(s.includes('SECRET'),false);
+ assert.equal(s.includes('secret-internal.example'),false);
+ assert.equal(projected.trajectory.steps[1].compact,true);
+ assert.equal(projected.trajectory.steps[2].compact,undefined);
+ assert.deepEqual(projected.trajectory.steps[3].error,{kind:'stream-timeout',detail:'10m0s'});
+ assert.deepEqual(projected.trajectory.steps[4].error,{kind:'conn-closed',detail:'wsasend'});
+ const traceBeforeFollowUp=trajectoryMetrics(projected).recentTrace;
+ assert.equal(traceBeforeFollowUp[1].errKind,'stream-timeout');
+ assert.equal(traceBeforeFollowUp[2].errKind,'conn-closed');
+ const withNextTurn={...projected,trajectory:{...projected.trajectory,steps:[...projected.trajectory.steps,{type:'CORTEX_STEP_TYPE_USER_INPUT',metadata:{createdAt:'2026-12-01T14:12:00Z'}}]}};
+ assert.deepEqual(trajectoryMetrics(withNextTurn).previousFailure,{count:2,kind:'conn-closed',detail:'wsasend',lastAt:'2026-12-01T14:11:00.000Z'});
+});

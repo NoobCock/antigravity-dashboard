@@ -1,6 +1,7 @@
 // Pure transforms. No credentials, prompts, or message text enter the public result.
 import { contextMetrics } from './context.mjs';
 import { classifyRates, RATE_VERSION, RATE_REASONS } from './rate-quality.mjs';
+import { classifyErrorReason } from './trajectory-json.mjs';
 export function seconds(value) {
   if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null;
   if (typeof value === 'string' && /^\d+(?:\.\d+)?s$/.test(value)) {
@@ -42,16 +43,94 @@ export function requestCacheMetrics(usage) {
 
 const tsMs = v => typeof v === 'number' ? (Number.isFinite(v) ? v : NaN) : Date.parse(v || '');
 
-function unionSeconds(intervals) {
-  const sorted = intervals.filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b >= a).sort((a, b) => a[0] - b[0]);
-  let total = 0, start = null, end = null;
-  for (const [a, b] of sorted) {
-    if (start === null) { start = a; end = b; }
-    else if (a <= end) end = Math.max(end, b);
-    else { total += end - start; start = a; end = b; }
+const TOOL_CATEGORY_MAP = Object.freeze({ r: 'read', e: 'edit', c: 'cmd', s: 'search', m: 'mcp', o: 'other' });
+const PHASE_ORDER = Object.freeze(['wait', 'retry', 'thinking', 'output', 'read', 'edit', 'cmd', 'search', 'mcp', 'compacting', 'other']);
+
+export function toolCategoryCode(typeStr, name) {
+  const tag = `${typeStr || ''} ${name || ''}`;
+  if (/\bMCP\b|MCP_TOOL|CALL_MCP_TOOL/i.test(tag)) return 'm';
+  if (/RUN_COMMAND|COMMAND_STATUS|SEND_COMMAND_INPUT|READ_TERMINAL|TERMINAL/i.test(tag)) return 'c';
+  if (/CODE_ACTION|WRITE_FILE|EDIT_FILE|REPLACE_FILE|WRITE_TO_FILE|MULTI_REPLACE|\bWRITE\b|\bEDIT\b/i.test(tag)) return 'e';
+  if (/SEARCH_WEB|GREP|FIND|BROWSE|READ_URL|\bSEARCH\b/i.test(tag)) return 's';
+  if (/VIEW_FILE|VIEW_CODE|LIST_DIR|READ_RESOURCE|LIST_RESOURCES|\bVIEW\b|\bREAD\b|\bLIST\b/i.test(tag)) return 'r';
+  return 'o';
+}
+
+function toolCategory(step) {
+  const code = step?.metadata?.k;
+  if (code && TOOL_CATEGORY_MAP[code]) return TOOL_CATEGORY_MAP[code];
+  return TOOL_CATEGORY_MAP[toolCategoryCode(step?.type, step?.metadata?.toolCall?.name)] || 'other';
+}
+
+const SAFE_TOOL_NAME_RE = /^[a-z0-9_.:-]{1,64}$/i;
+function safeToolName(step) {
+  const raw = String(step?.metadata?.n ?? step?.metadata?.toolCall?.name ?? '').trim();
+  return SAFE_TOOL_NAME_RE.test(raw) ? raw : null;
+}
+
+function stepErrorInfo(step) {
+  if (step?.error && typeof step.error === 'object') return step.error;
+  const err = step?.errorMessage?.error;
+  if (!err || typeof err !== 'object') return null;
+  return err.shortError ? classifyErrorReason(err.shortError, err.code) : classifyErrorReason('', err.code);
+}
+
+function isCompactSystemStep(step) {
+  if (!/SYSTEM_MESSAGE/i.test(String(step?.type || ''))) return false;
+  return step?.compact === true || /\/compact\b|compacting\b|summarize\s+the\s+conversation/i.test(String(step?.systemMessage?.message || ''));
+}
+
+function plannerStepTtft(step) {
+  const meta = step?.metadata;
+  if (!meta || typeof meta !== 'object') return null;
+  if (typeof meta.w === 'number' && Number.isFinite(meta.w) && meta.w > 0 && meta.w < 3600000) {
+    return meta.w / 1000;
   }
-  if (start !== null) total += end - start;
-  return total / 1000;
+  const cMs = tsMs(meta.c ?? meta.createdAt);
+  const vMs = tsMs(meta.viewableAt);
+  if (Number.isFinite(cMs) && Number.isFinite(vMs) && vMs > cMs && vMs - cMs < 3600000) {
+    return Math.round(vMs - cMs) / 1000;
+  }
+  return null;
+}
+
+function mergeIntervals(intervals) {
+  const sorted = intervals.filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b >= a).sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [a, b] of sorted) {
+    if (!merged.length || a > merged.at(-1)[1]) merged.push([a, b]);
+    else merged.at(-1)[1] = Math.max(merged.at(-1)[1], b);
+  }
+  return merged;
+}
+
+function intervalsMs(merged) {
+  let total = 0;
+  for (const [a, b] of merged) total += b - a;
+  return total;
+}
+
+function unionSeconds(intervals) {
+  return intervalsMs(mergeIntervals(intervals)) / 1000;
+}
+
+function subtractIntervals(intervals, subMerged) {
+  const base = mergeIntervals(intervals);
+  if (!base.length || !subMerged.length) return base;
+  const out = [];
+  let j = 0;
+  for (const [a, b] of base) {
+    let cur = a;
+    while (j < subMerged.length && subMerged[j][1] <= cur) j++;
+    for (let k = j; k < subMerged.length && subMerged[k][0] < b; k++) {
+      const [sa, sb] = subMerged[k];
+      if (sa > cur) out.push([cur, sa]);
+      cur = Math.max(cur, sb);
+      if (cur >= b) break;
+    }
+    if (cur < b) out.push([cur, b]);
+  }
+  return out;
 }
 
 function utf8ByteLength(value) {
@@ -69,7 +148,8 @@ function rawValueStringBytes(val) {
 
 function plannerStreamBytes(pr) {
   if (!pr || typeof pr !== 'object') return 0;
-  if (typeof pr.streamBytes === 'number' && Number.isFinite(pr.streamBytes) && pr.streamBytes >= 0) return pr.streamBytes;
+  const sb = pr.streamBytes ?? pr._streamBytes;
+  if (typeof sb === 'number' && Number.isFinite(sb) && sb >= 0) return sb;
   return (utf8ByteLength(pr.thinking) || 0) + (utf8ByteLength(pr.response) || 0) + rawValueStringBytes(pr.toolCalls);
 }
 
@@ -178,10 +258,11 @@ function latestContext(steps, generators, lastGen, lastChat) {
 export function trajectoryMetrics(response) {
   const trajectory = response.trajectory || {};
   const generators = trajectory.generatorMetadata || [];
-  const samples = [], ids = new Map();
+  const samples = [], ids = new Map(), sampleByPlannerStep = new Map();
   const steps = trajectory.steps || [];
   const counts = { input: 0, output: 0, responseOutput: 0, thinkingOutput: 0, cacheRead: 0, cacheWrite: 0 };
-  let modelSeconds = 0, ttftSeconds = 0, ttftSamples = 0, missingTiming = 0;
+  let modelSeconds = 0, missingTiming = 0;
+  const ttftValues = [];
   const cache = { inputTokens:0, cachedTokens:0, cacheWriteTokens:0, uncachedTokens:0, outputTokens:0, measuredRequests:0, missingRequests:0 };
   for (const [index, generator] of generators.entries()) {
     const chat = generator.chatModel;
@@ -212,14 +293,23 @@ export function trajectoryMetrics(response) {
     // response token count with streamingDuration; do not charge thinking to that span.
     const responseTokens = visible ?? (output !== null && thinking !== null ? Math.max(0, output - thinking) : output);
     const duration = seconds(chat.streamingDuration);
-    const ttft = seconds(chat.timeToFirstToken);
+    const rawChatTtft = seconds(chat.timeToFirstToken);
+    const chatTtft = rawChatTtft !== null && rawChatTtft > 0 ? rawChatTtft : null;
+    const planners = (generator.stepIndices || []).map(i=>Number.isInteger(i) && i >= 0 ? steps[i] : null)
+      .filter(step=>/PLANNER_RESPONSE/.test(String(step?.type || '')));
+    let stepTtft = null;
+    for (const p of planners) {
+      const w = plannerStepTtft(p);
+      if (w !== null) { stepTtft = w; break; }
+    }
+    const ttft = stepTtft !== null && chatTtft !== null ? Math.max(chatTtft, stepTtft) : (stepTtft ?? chatTtft);
     counts.input += tokenCount(usage.inputTokens) ?? 0;
     counts.output += output ?? 0;
     counts.responseOutput += responseTokens ?? 0;
     counts.thinkingOutput += thinking ?? 0;
     counts.cacheRead += tokenCount(usage.cacheReadTokens) ?? 0;
     counts.cacheWrite += tokenCount(usage.cacheWriteTokens) ?? 0;
-    if (ttft !== null) { ttftSeconds += ttft; ttftSamples++; }
+    if (ttft !== null) ttftValues.push(ttft);
     modelSeconds += (ttft ?? 0) + (duration ?? 0);
     const reasons = [];
     if (['outputTokens','responseOutputTokens','thinkingOutputTokens'].some(key=>usage[key] !== undefined && tokenCount(usage[key]) === null) ||
@@ -230,8 +320,6 @@ export function trajectoryMetrics(response) {
     const attempts = (Array.isArray(chat.retryInfos) ? chat.retryInfos : []).filter(info=>info?.usage);
     if (attempts.length > 1 && attempts.some(info=>['outputTokens','responseOutputTokens','thinkingOutputTokens'].some(key=>
         tokenCount(info.usage[key]) !== tokenCount(usage[key])))) reasons.push('retry-scope');
-    const planners = (generator.stepIndices || []).map(i=>Number.isInteger(i) && i >= 0 ? steps[i] : null)
-      .filter(step=>/PLANNER_RESPONSE/.test(String(step?.type || '')));
     const toolOnly = planners.length > 0 && planners.every(step=>step.plannerResponse?.toolCalls?.length > 0 &&
       !String(step.plannerResponse?.response || '').trim());
     const basis = visible !== null || thinking !== null ? 'response' : 'all-output';
@@ -257,11 +345,17 @@ export function trajectoryMetrics(response) {
       ? totalOut / fullGenSeconds
       : null;
     const sample = { responseTokens, totalOut, fullGenSeconds, outputTps, duration, ttft, reasons, toolOnly,
+      createdAtMs: tsMs(chat.chatStartMetadata?.createdAt),
       tps: responseTokens !== null && duration > 0 ? responseTokens / duration : null,
       model: chat.modelDisplayName || chat.responseModel || String(chat.model || usage.model || ''), basis,
       profile: JSON.stringify([usage.apiProvider || '',chat.responseModel || usage.model || chat.model || chat.modelDisplayName || '',basis]) };
     samples.push(sample);
     ids.set(id,{signature,sample});
+    for (const idx of generator.stepIndices || []) {
+      if (Number.isInteger(idx) && idx >= 0 && !sampleByPlannerStep.has(idx) && /PLANNER_RESPONSE/i.test(String(steps[idx]?.type || ''))) {
+        sampleByPlannerStep.set(idx, sample);
+      }
+    }
   }
   classifyRates(samples);
   const accepted = samples.filter(sample=>sample.status === 'ok');
@@ -278,77 +372,164 @@ export function trajectoryMetrics(response) {
   const ACTIVE_TOOL_STATUS_RE = /RUNNING|EXECUTING|IN_PROGRESS/i;
   const SETTLED_STEP_STATUS_RE = /DONE|COMPLETED|CLEARED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR|SKIPPED/i;
   const isPlannerStep = s => PLANNER_STEP_RE.test(String(s?.type || ''));
-  const isToolStep = s => !isPlannerStep(s) && (TOOL_STEP_RE.test(String(s?.type || '')) || Boolean(s?.metadata?.toolCall));
+  const isErrorStep = s => /ERROR_MESSAGE/i.test(String(s?.type || ''));
+  const isCheckpointStep = s => /CHECKPOINT/i.test(String(s?.type || ''));
+  const isToolStep = s => !isPlannerStep(s) && !isErrorStep(s) && (TOOL_STEP_RE.test(String(s?.type || '')) || Boolean(s?.metadata?.toolCall));
   const tools = steps.filter(isToolStep);
   const completedToolIntervals = tools.map(s => [tsMs(s.metadata?.s ?? s.metadata?.startedAt ?? s.metadata?.createdAt), tsMs(s.metadata?.e ?? s.metadata?.completedAt)]);
   const toolSeconds = unionSeconds(completedToolIntervals);
-  const isRunning = /RUNNING|EXECUTING|IN_PROGRESS/i.test(String(response.status || ''));
+  let lastGenStep = -1;
+  for (const g of generators) {
+    if (!g?.chatModel?.usage) continue;
+    for (const idx of g.stepIndices || []) {
+      if (Number.isInteger(idx) && idx > lastGenStep) lastGenStep = idx;
+    }
+  }
+  let lastUserInputStep = -1;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (/USER_INPUT/i.test(String(steps[i]?.type || ''))) { lastUserInputStep = i; break; }
+  }
+  const lastUserStepMetaTs = lastUserInputStep >= 0 ? tsMs(steps[lastUserInputStep]?.metadata?.c ?? steps[lastUserInputStep]?.metadata?.createdAt) : NaN;
+  const respUserInputMs = tsMs(response.lastUserInputTime);
+  const lastUserInputMs = Number.isFinite(lastUserStepMetaTs) ? lastUserStepMetaTs : respUserInputMs;
+
+  let activePlannerIdx = -1;
+  for (let i = steps.length - 1; i > lastUserInputStep; i--) {
+    const s = steps[i];
+    if (!isPlannerStep(s)) continue;
+    const statusStr = String(s?.status || '');
+    const finishedMs = tsMs(s?.metadata?.finishedGeneratingAt);
+    const completedMs = tsMs(s?.metadata?.completedAt);
+    if (ACTIVE_PLANNER_STATUS_RE.test(statusStr) && !Number.isFinite(finishedMs) && !Number.isFinite(completedMs)) {
+      activePlannerIdx = i;
+    }
+    break;
+  }
+  const isRunning = /RUNNING|EXECUTING|IN_PROGRESS|GENERATING|STREAMING|PENDING|QUEUED|WORKING|STARTING/i.test(String(response.status || ''))
+    || (activePlannerIdx >= 0 && activePlannerIdx > lastGenStep);
   let activeToolStartedAt = null, activeModelStartedAt = null, liveStream = null;
+  let waitingFirstToken = false, firstTokenWaitStartedAt = null, waitingRequestKey = null;
+  let liveActivity = null;
+  const stepHasOutput = s => Boolean(s?.metadata?.viewableAt || typeof s?.metadata?.g === 'number' || s?.plannerResponse?.toolCalls?.length > 0 || plannerStreamBytes(s?.plannerResponse) > 0);
+  const stepEndTs = (s, idx = -1) => {
+    if (!s) return NaN;
+    const m = s.metadata;
+    if (isPlannerStep(s)) {
+      const f = tsMs(m?.finishedGeneratingAt ?? m?.e ?? m?.completedAt);
+      if (Number.isFinite(f)) return f;
+      const c = tsMs(m?.c ?? m?.createdAt);
+      if (Number.isFinite(c) && typeof m?.w === 'number' && typeof m?.g === 'number') return c + m.w + m.g;
+      return tsMs(m?.viewableAt ?? m?.c ?? m?.createdAt);
+    }
+    if (isErrorStep(s)) return tsMs(m?.c ?? m?.createdAt);
+    if (/USER_INPUT/i.test(String(s.type || ''))) {
+      const ts = tsMs(m?.c ?? m?.createdAt);
+      return Number.isFinite(ts) ? ts : (idx === lastUserInputStep ? lastUserInputMs : NaN);
+    }
+    return tsMs(m?.e ?? m?.completedAt ?? m?.finishedGeneratingAt ?? m?.s ?? m?.startedAt ?? m?.c ?? m?.createdAt);
+  };
+  const anchorBefore = idx => {
+    for (let k = idx - 1; k >= 0; k--) {
+      const prev = steps[k];
+      if (isPlannerStep(prev) || isToolStep(prev) || /USER_INPUT/i.test(String(prev?.type || ''))) return `req-after:${k}`;
+    }
+    return 'req-after:init';
+  };
   if (isRunning) {
-    let lastGenStep = -1;
-    for (const g of generators) {
-      if (!g?.chatModel?.usage) continue;
-      for (const idx of g.stepIndices || []) {
-        if (Number.isInteger(idx) && idx > lastGenStep) lastGenStep = idx;
-      }
-    }
-    let lastUserInputStep = -1;
-    for (let i = steps.length - 1; i >= 0; i--) {
-      if (/USER_INPUT/i.test(String(steps[i]?.type || ''))) { lastUserInputStep = i; break; }
-    }
-    // Active model thinking/generation always takes precedence over concurrent
-    // background tools or queued tool calls created mid-stream.
-    let activePlannerIdx = -1;
-    for (let i = steps.length - 1; i > lastUserInputStep; i--) {
-      const s = steps[i];
-      if (!isPlannerStep(s)) continue;
-      const statusStr = String(s?.status || '');
-      const finishedMs = Date.parse(s?.metadata?.finishedGeneratingAt || '');
-      const completedMs = Date.parse(s?.metadata?.completedAt || '');
-      if (ACTIVE_PLANNER_STATUS_RE.test(statusStr) && !Number.isFinite(finishedMs) && !Number.isFinite(completedMs)) {
-        activePlannerIdx = i;
-      }
-      break;
-    }
     if (activePlannerIdx >= 0) {
       const s = steps[activePlannerIdx];
-      let modelStartMs = Date.parse(s.metadata?.createdAt || s.metadata?.startedAt || s.metadata?.viewableAt || '');
-      if (!Number.isFinite(modelStartMs)) {
-        for (let j = activePlannerIdx - 1; j > lastUserInputStep; j--) {
-          const prev = steps[j];
-          const ts = Date.parse(prev?.metadata?.completedAt || prev?.metadata?.finishedGeneratingAt || prev?.metadata?.startedAt || prev?.metadata?.createdAt || '');
-          if (Number.isFinite(ts)) { modelStartMs = ts; break; }
+      const createdMs = tsMs(s.metadata?.c ?? s.metadata?.createdAt);
+      const startedMs = tsMs(s.metadata?.startedAt);
+      const viewableMs = tsMs(s.metadata?.viewableAt);
+      let modelStartMs = Number.isFinite(createdMs) ? createdMs : Number.isFinite(startedMs) ? startedMs : viewableMs;
+      let prevActorIdx = -1;
+      const precedingErrorSteps = [];
+      for (let j = activePlannerIdx - 1; j > lastUserInputStep; j--) {
+        const prev = steps[j];
+        if (isErrorStep(prev)) {
+          precedingErrorSteps.unshift(prev);
+          continue;
         }
+        if (isPlannerStep(prev) || isToolStep(prev) || isCheckpointStep(prev)) { prevActorIdx = j; break; }
       }
+      const precedingErrors = precedingErrorSteps.map(err => tsMs(err?.metadata?.c ?? err?.metadata?.createdAt));
+      const prevAnchorMs = prevActorIdx >= 0 ? stepEndTs(steps[prevActorIdx], prevActorIdx) : lastUserInputMs;
+      if (!Number.isFinite(modelStartMs) && Number.isFinite(prevAnchorMs)) modelStartMs = prevAnchorMs;
       if (Number.isFinite(modelStartMs)) activeModelStartedAt = new Date(modelStartMs).toISOString();
-      const bytes = plannerStreamBytes(s.plannerResponse);
+      const pr = s.plannerResponse;
+      const bytes = plannerStreamBytes(pr);
+      const hasFirstToken = stepHasOutput(s);
+      const refStartMs = Number.isFinite(createdMs) ? createdMs : Number.isFinite(startedMs) ? startedMs : modelStartMs;
+      const firstTokenSeconds = hasFirstToken && Number.isFinite(refStartMs) && Number.isFinite(viewableMs) && viewableMs >= refStartMs
+        ? Math.round(viewableMs - refStartMs) / 1000
+        : null;
       const streamStart = s.metadata?.viewableAt || s.metadata?.createdAt || null;
       liveStream = {
         stepIndex: activePlannerIdx,
         startedAt: streamStart && Number.isFinite(Date.parse(streamStart)) ? new Date(streamStart).toISOString() : null,
         bytes,
-        hasFirstToken: Boolean(s.metadata?.viewableAt || bytes > 0),
+        hasFirstToken,
+        firstTokenSeconds,
       };
+      if (!hasFirstToken) {
+        waitingFirstToken = true;
+        const waitCandidates = [modelStartMs, ...(precedingErrors.length ? [prevAnchorMs, precedingErrors[0]] : [])].filter(Number.isFinite);
+        const waitStartMs = waitCandidates.length ? Math.min(...waitCandidates) : NaN;
+        firstTokenWaitStartedAt = Number.isFinite(waitStartMs) ? new Date(waitStartMs).toISOString() : activeModelStartedAt;
+        waitingRequestKey = anchorBefore(activePlannerIdx);
+        const lastErrMs = precedingErrors.filter(Number.isFinite).at(-1);
+        const lastErrInfo = precedingErrorSteps.length ? stepErrorInfo(precedingErrorSteps.at(-1)) : null;
+        liveActivity = precedingErrorSteps.length > 0
+          ? {
+              stage: 'retry',
+              startedAt: Number.isFinite(lastErrMs) ? new Date(lastErrMs).toISOString() : firstTokenWaitStartedAt,
+              waitSince: firstTokenWaitStartedAt,
+              retryAttempts: precedingErrorSteps.length,
+              ...(lastErrInfo?.kind ? { errKind: lastErrInfo.kind } : {}),
+              ...(lastErrInfo?.detail ? { errDetail: lastErrInfo.detail } : {}),
+              activeToolCount: 0,
+              streamBytes: bytes,
+            }
+          : { stage: 'wait', startedAt: firstTokenWaitStartedAt, waitSince: firstTokenWaitStartedAt, retryAttempts: 0, activeToolCount: 0, streamBytes: bytes };
+      } else {
+        const hasResp = Boolean(pr?.response === '1' || (typeof pr?.response === 'string' && pr.response.trim()));
+        const hasTools = Boolean((Array.isArray(pr?.toolCalls) && pr.toolCalls.length > 0) || pr?._toolCallBytes > 0);
+        const hasThink = Boolean(pr?._thinkingBytes > 0 || (typeof pr?.thinking === 'string' ? pr.thinking.length > 0 : pr?.thinking > 0) || (seconds(pr?.thinkingDuration) ?? 0) > 0);
+        const stage = hasResp ? 'generating' : hasTools ? 'tool-calling' : hasThink ? 'thinking' : 'generating';
+        liveActivity = { stage, startedAt: liveStream.startedAt || activeModelStartedAt, waitSince: null, retryAttempts: 0, activeToolCount: 0, streamBytes: bytes };
+      }
     } else {
       const maxCompletedToolEnd = completedToolIntervals.reduce((max, [, end]) => Number.isFinite(end) ? Math.max(max, end) : max, 0);
-      const activeToolStarts = [];
+      const activeTools = [];
       for (let i = lastUserInputStep + 1; i < steps.length; i++) {
         const s = steps[i];
-        if (!isToolStep(s)) continue;
+        const isCp = isCheckpointStep(s);
+        if (!isToolStep(s) && !isCp) continue;
         if (Number.isFinite(tsMs(s.metadata?.e ?? s.metadata?.completedAt))) continue;
         const statusStr = String(s.status || '');
         if (SETTLED_STEP_STATUS_RE.test(statusStr)) continue;
-        const startedMs = Date.parse(s.metadata?.startedAt || '');
-        const createdMs = Date.parse(s.metadata?.createdAt || '');
+        const startedMs = tsMs(s.metadata?.s ?? s.metadata?.startedAt);
+        const createdMs = tsMs(s.metadata?.c ?? s.metadata?.createdAt);
+        const toolName = isCp ? '/compact' : safeToolName(s);
         if (Number.isFinite(startedMs)) {
-          activeToolStarts.push(startedMs);
-        } else if (ACTIVE_TOOL_STATUS_RE.test(statusStr) && Number.isFinite(createdMs)) {
-          activeToolStarts.push(createdMs);
+          activeTools.push({ startMs: startedMs, stage: isCp ? 'compacting' : toolCategory(s), ...(toolName ? { tool: toolName } : {}) });
+        } else if ((ACTIVE_TOOL_STATUS_RE.test(statusStr) || isCp) && Number.isFinite(createdMs)) {
+          activeTools.push({ startMs: createdMs, stage: isCp ? 'compacting' : toolCategory(s), ...(toolName ? { tool: toolName } : {}) });
         }
       }
-      if (activeToolStarts.length) {
-        const startMs = Math.max(Math.min(...activeToolStarts), maxCompletedToolEnd);
+      if (activeTools.length) {
+        const startMs = Math.max(Math.min(...activeTools.map(t => t.startMs)), maxCompletedToolEnd);
         activeToolStartedAt = new Date(startMs).toISOString();
+        const latestTool = activeTools.at(-1);
+        liveActivity = {
+          stage: latestTool.stage,
+          ...(latestTool.tool ? { tool: latestTool.tool } : {}),
+          startedAt: activeToolStartedAt,
+          waitSince: null,
+          retryAttempts: 0,
+          activeToolCount: activeTools.length,
+          streamBytes: 0,
+        };
       } else {
         let modelStartMs = NaN;
         for (let i = steps.length - 1; i > lastUserInputStep; i--) {
@@ -356,25 +537,280 @@ export function trajectoryMetrics(response) {
           if (!isPlannerStep(s)) continue;
           const statusStr = String(s?.status || '');
           const plannerSettled = SETTLED_STEP_STATUS_RE.test(statusStr)
-            || Number.isFinite(Date.parse(s?.metadata?.finishedGeneratingAt || ''))
-            || Number.isFinite(Date.parse(s?.metadata?.completedAt || ''));
+            || Number.isFinite(tsMs(s?.metadata?.finishedGeneratingAt))
+            || Number.isFinite(tsMs(s?.metadata?.completedAt))
+            || typeof s?.metadata?.g === 'number';
           if (i > lastGenStep && !plannerSettled) {
-            const ts = Date.parse(s.metadata?.createdAt || s.metadata?.startedAt || s.metadata?.viewableAt || '');
+            const ts = tsMs(s.metadata?.c ?? s.metadata?.createdAt ?? s.metadata?.startedAt ?? s.metadata?.viewableAt);
             if (Number.isFinite(ts)) modelStartMs = ts;
           }
           break;
         }
+        let lastActorIdx = -1;
+        for (let i = steps.length - 1; i > lastUserInputStep; i--) {
+          if (isPlannerStep(steps[i]) || isToolStep(steps[i]) || isCheckpointStep(steps[i])) { lastActorIdx = i; break; }
+        }
+        const trailingErrorSteps = [];
+        for (let i = Math.max(lastUserInputStep, lastActorIdx) + 1; i < steps.length; i++) {
+          if (isErrorStep(steps[i])) trailingErrorSteps.push(steps[i]);
+        }
+        const trailingErrors = trailingErrorSteps.map(err => tsMs(err?.metadata?.c ?? err?.metadata?.createdAt));
+        const firstErrMs = trailingErrors.filter(Number.isFinite)[0];
+        const lastErrMs = trailingErrors.filter(Number.isFinite).at(-1);
+        const turnHasCompact = steps.slice(Math.max(lastUserInputStep, lastActorIdx) + 1).some(isCompactSystemStep);
         if (!Number.isFinite(modelStartMs)) {
-          for (let i = steps.length - 1; i > lastUserInputStep; i--) {
-            const s = steps[i];
-            const ts = Date.parse(s?.metadata?.completedAt || s?.metadata?.finishedGeneratingAt || s?.metadata?.startedAt || s?.metadata?.createdAt || '');
-            if (Number.isFinite(ts)) { modelStartMs = ts; break; }
-          }
+          modelStartMs = lastActorIdx >= 0 ? stepEndTs(steps[lastActorIdx], lastActorIdx) : lastUserInputMs;
+          if (!Number.isFinite(modelStartMs) && Number.isFinite(firstErrMs)) modelStartMs = firstErrMs;
+        }
+        if (Number.isFinite(respUserInputMs) && lastActorIdx < 0 && (!Number.isFinite(modelStartMs) || respUserInputMs > modelStartMs)) {
+          modelStartMs = respUserInputMs;
         }
         if (Number.isFinite(modelStartMs)) activeModelStartedAt = new Date(modelStartMs).toISOString();
+        if (lastActorIdx < 0) {
+          waitingFirstToken = true;
+          firstTokenWaitStartedAt = activeModelStartedAt;
+          waitingRequestKey = lastUserInputStep >= 0 ? `req-after:${lastUserInputStep}` : 'req-after:init';
+        } else if (isToolStep(steps[lastActorIdx]) || isCheckpointStep(steps[lastActorIdx])) {
+          waitingFirstToken = true;
+          firstTokenWaitStartedAt = activeModelStartedAt;
+          waitingRequestKey = `req-after:${lastActorIdx}`;
+        } else {
+          const s = steps[lastActorIdx];
+          const statusStr = String(s?.status || '');
+          const plannerSettled = SETTLED_STEP_STATUS_RE.test(statusStr)
+            || Number.isFinite(tsMs(s?.metadata?.finishedGeneratingAt))
+            || Number.isFinite(tsMs(s?.metadata?.completedAt))
+            || typeof s?.metadata?.g === 'number';
+          if (lastActorIdx > lastGenStep && !plannerSettled && !stepHasOutput(s)) {
+            waitingFirstToken = true;
+            firstTokenWaitStartedAt = activeModelStartedAt;
+            waitingRequestKey = anchorBefore(lastActorIdx);
+          }
+        }
+        if (waitingFirstToken) {
+          const waitFloor = Number.isFinite(modelStartMs) ? modelStartMs : 0;
+          const matchedLogs = Array.isArray(response.logRetries)
+            ? response.logRetries.filter(lr => lr && typeof lr === 'object' && tsMs(lr.at) >= waitFloor - 1000)
+            : [];
+          if (trailingErrorSteps.length > 0) {
+            const lastErrInfo = stepErrorInfo(trailingErrorSteps.at(-1));
+            liveActivity = {
+              stage: 'retry',
+              ...(turnHasCompact ? { subStage: 'compacting', tool: '/compact' } : {}),
+              startedAt: Number.isFinite(lastErrMs) ? new Date(lastErrMs).toISOString() : firstTokenWaitStartedAt,
+              waitSince: firstTokenWaitStartedAt,
+              retryAttempts: trailingErrorSteps.length,
+              ...(lastErrInfo?.kind ? { errKind: lastErrInfo.kind } : {}),
+              ...(lastErrInfo?.detail ? { errDetail: lastErrInfo.detail } : {}),
+              activeToolCount: 0,
+              streamBytes: 0,
+            };
+          } else if (matchedLogs.length > 0) {
+            const lastLog = matchedLogs.at(-1);
+            liveActivity = {
+              stage: 'retry',
+              ...(turnHasCompact ? { subStage: 'compacting', tool: '/compact' } : {}),
+              startedAt: lastLog.at || firstTokenWaitStartedAt,
+              waitSince: firstTokenWaitStartedAt,
+              retryAttempts: matchedLogs.length,
+              ...(lastLog.kind ? { errKind: lastLog.kind } : {}),
+              ...(lastLog.detail ? { errDetail: lastLog.detail } : {}),
+              activeToolCount: 0,
+              streamBytes: 0,
+            };
+          } else if (turnHasCompact) {
+            liveActivity = {
+              stage: 'compacting',
+              subStage: 'compacting',
+              tool: '/compact',
+              startedAt: firstTokenWaitStartedAt,
+              waitSince: firstTokenWaitStartedAt,
+              retryAttempts: 0,
+              activeToolCount: 0,
+              streamBytes: 0,
+            };
+          } else {
+            liveActivity = { stage: 'wait', startedAt: firstTokenWaitStartedAt, waitSince: firstTokenWaitStartedAt, retryAttempts: 0, activeToolCount: 0, streamBytes: 0 };
+          }
+        }
       }
     }
   }
+
+  // End-to-end Working breakdown & Request Cycles (counts + non-overlapping intervals).
+  const phaseIntervals = Object.fromEntries(PHASE_ORDER.map(k => [k, []]));
+  const phaseCounts = Object.fromEntries(PHASE_ORDER.map(k => [k, 0]));
+  const coveredSamples = new Set();
+  const cycles = [];
+  const newCycle = () => ({ intervals: [], samples: new Set(), hasPlanner: false, hasError: false });
+  let cycle = newCycle(), lastAnchorMs = NaN, synOffset = 1e11;
+  const pushSynthSampleIntervals = (cyc, s) => {
+    const wMs = Math.round((s.ttft ?? 0) * 1000);
+    const gMs = Math.round((s.fullGenSeconds ?? s.duration ?? 0) * 1000);
+    const t0 = Number.isFinite(s.createdAtMs) ? s.createdAtMs : synOffset;
+    if (t0 === synOffset) synOffset += Math.max(10000, wMs + gMs + 1000);
+    if (wMs > 0) { phaseIntervals.wait.push([t0, t0 + wMs]); phaseCounts.wait++; cyc.intervals.push([t0, t0 + wMs]); }
+    if (gMs > 0) { phaseIntervals.output.push([t0 + wMs, t0 + wMs + gMs]); phaseCounts.output++; cyc.intervals.push([t0 + wMs, t0 + wMs + gMs]); }
+  };
+  const flushCycle = () => {
+    if (cycle.hasPlanner || cycle.hasError || cycle.intervals.length) cycles.push(cycle);
+    cycle = newCycle();
+  };
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (!s || typeof s !== 'object') continue;
+    const typeStr = String(s.type || ''), meta = s.metadata;
+    if (/USER_INPUT/i.test(typeStr)) {
+      flushCycle();
+      const uMs = i === lastUserInputStep ? lastUserInputMs : tsMs(meta?.c ?? meta?.createdAt);
+      lastAnchorMs = Number.isFinite(uMs) ? uMs : NaN;
+      continue;
+    }
+    if (i === activePlannerIdx) continue;
+    if (isErrorStep(s)) {
+      if (cycle.hasPlanner) flushCycle();
+      phaseCounts.retry++;
+      cycle.hasError = true;
+      const errMs = tsMs(meta?.c ?? meta?.createdAt);
+      if (Number.isFinite(errMs)) {
+        if (Number.isFinite(lastAnchorMs) && errMs > lastAnchorMs && errMs - lastAnchorMs < 7200000) {
+          phaseIntervals.retry.push([lastAnchorMs, errMs]);
+          cycle.intervals.push([lastAnchorMs, errMs]);
+        }
+        lastAnchorMs = errMs;
+      }
+      continue;
+    }
+    if (isCheckpointStep(s)) {
+      if (isCompletedCheckpoint(s)) {
+        phaseCounts.compacting++;
+        const cs = tsMs(meta?.startedAt ?? meta?.createdAt);
+        const ce = tsMs(meta?.completedAt);
+        if (Number.isFinite(cs) && Number.isFinite(ce) && ce >= cs && ce - cs < 7200000) {
+          phaseIntervals.compacting.push([cs, ce]);
+          cycle.intervals.push([cs, ce]);
+          lastAnchorMs = Number.isFinite(lastAnchorMs) ? Math.max(lastAnchorMs, ce) : ce;
+        }
+      }
+      continue;
+    }
+    if (isToolStep(s)) {
+      const cat = toolCategory(s);
+      const ts = tsMs(meta?.s ?? meta?.startedAt ?? meta?.createdAt);
+      const te = tsMs(meta?.e ?? meta?.completedAt);
+      if (Number.isFinite(te) || SETTLED_STEP_STATUS_RE.test(String(s.status || ''))) phaseCounts[cat]++;
+      if (Number.isFinite(ts) && Number.isFinite(te) && te >= ts && te - ts < 7200000) {
+        phaseIntervals[cat].push([ts, te]);
+        cycle.intervals.push([ts, te]);
+        lastAnchorMs = Number.isFinite(lastAnchorMs) ? Math.max(lastAnchorMs, te) : te;
+      }
+      continue;
+    }
+    if (isPlannerStep(s)) {
+      if (cycle.hasPlanner) flushCycle();
+      cycle.hasPlanner = true;
+      const linked = sampleByPlannerStep.get(i);
+      if (linked) { coveredSamples.add(linked); cycle.samples.add(linked); }
+      const cMs = tsMs(meta?.c ?? meta?.createdAt);
+      const wMs = typeof meta?.w === 'number' && Number.isFinite(meta.w) && meta.w > 0 ? meta.w : NaN;
+      const vRaw = tsMs(meta?.viewableAt);
+      const vMs = Number.isFinite(vRaw) ? vRaw : (Number.isFinite(cMs) && Number.isFinite(wMs) ? cMs + wMs : NaN);
+      const fRaw = tsMs(meta?.finishedGeneratingAt ?? meta?.e ?? meta?.completedAt);
+      const gMs = typeof meta?.g === 'number' && Number.isFinite(meta.g) && meta.g >= 250
+        ? meta.g
+        : (Number.isFinite(vMs) && Number.isFinite(fRaw) && fRaw > vMs ? fRaw - vMs : NaN);
+      const fMs = Number.isFinite(fRaw) ? fRaw : (Number.isFinite(vMs) && Number.isFinite(gMs) ? vMs + gMs : NaN);
+      const tdMs = typeof meta?.td === 'number' && Number.isFinite(meta.td) && meta.td > 0
+        ? meta.td
+        : (() => { const sec = seconds(s.plannerResponse?.thinkingDuration); return sec !== null && sec > 0 ? Math.round(sec * 1000) : NaN; })();
+      let stepRecordedInterval = false;
+      const waitStart = Number.isFinite(cMs) ? cMs : (Number.isFinite(vMs) && Number.isFinite(wMs) ? vMs - wMs : lastAnchorMs);
+      if (Number.isFinite(waitStart) && Number.isFinite(vMs) && vMs > waitStart && vMs - waitStart < 7200000) {
+        phaseIntervals.wait.push([waitStart, vMs]);
+        cycle.intervals.push([waitStart, vMs]);
+        phaseCounts.wait++;
+        stepRecordedInterval = true;
+      }
+      if (Number.isFinite(vMs) && Number.isFinite(fMs) && fMs >= vMs && fMs - vMs < 7200000) {
+        const waitSpanMs = Number.isFinite(waitStart) && vMs > waitStart ? vMs - waitStart : 0;
+        const genMs = fMs - vMs;
+        const postThinkMs = Number.isFinite(tdMs) ? Math.max(0, Math.min(genMs, tdMs - waitSpanMs)) : 0;
+        const splitMs = vMs + postThinkMs;
+        if (postThinkMs > 0) { phaseIntervals.thinking.push([vMs, splitMs]); phaseCounts.thinking++; stepRecordedInterval = true; }
+        if (fMs > splitMs) { phaseIntervals.output.push([splitMs, fMs]); phaseCounts.output++; stepRecordedInterval = true; }
+        cycle.intervals.push([vMs, fMs]);
+      } else if (Number.isFinite(waitStart) && Number.isFinite(fMs) && fMs > waitStart && fMs - waitStart < 7200000) {
+        const spanMs = fMs - waitStart;
+        const thinkMs = Number.isFinite(tdMs) ? Math.min(spanMs, tdMs) : 0;
+        const splitMs = waitStart + thinkMs;
+        if (thinkMs > 0) { phaseIntervals.thinking.push([waitStart, splitMs]); phaseCounts.thinking++; stepRecordedInterval = true; }
+        if (fMs > splitMs) { phaseIntervals.output.push([splitMs, fMs]); phaseCounts.output++; stepRecordedInterval = true; }
+        cycle.intervals.push([waitStart, fMs]);
+      }
+      if (!stepRecordedInterval && linked) pushSynthSampleIntervals(cycle, linked);
+      const endT = Number.isFinite(fMs) ? fMs : Number.isFinite(vMs) ? vMs : cMs;
+      if (Number.isFinite(endT)) lastAnchorMs = endT;
+    }
+  }
+  flushCycle();
+
+  const orphanSamples = samples.filter(s => !coveredSamples.has(s));
+  for (const cyc of cycles) {
+    if (cyc.hasPlanner && !cyc.samples.size && orphanSamples.length) {
+      const next = orphanSamples.shift();
+      coveredSamples.add(next);
+      cyc.samples.add(next);
+      if (!cyc.intervals.length) pushSynthSampleIntervals(cyc, next);
+    }
+  }
+  for (const s of orphanSamples) {
+    const cyc = newCycle();
+    cyc.hasPlanner = true;
+    cyc.samples.add(s);
+    pushSynthSampleIntervals(cyc, s);
+    cycles.push(cyc);
+  }
+
+  const retryMerged = mergeIntervals(phaseIntervals.retry);
+  const mergedByPhase = Object.fromEntries(PHASE_ORDER.map(k => [
+    k,
+    k === 'retry' ? retryMerged : k === 'wait' ? subtractIntervals(phaseIntervals.wait, retryMerged) : mergeIntervals(phaseIntervals[k]),
+  ]));
+  const allWorkMerged = mergeIntervals(Object.values(mergedByPhase).flat());
+  const workingSeconds = intervalsMs(allWorkMerged) / 1000;
+  const realSettledEndMs = allWorkMerged.filter(([, b]) => b > 1e12).at(-1)?.[1] || 0;
+  const lastSettledEndAt = realSettledEndMs > 0 ? new Date(realSettledEndMs).toISOString() : null;
+  let liveWorkingSince = null;
+  if (isRunning && liveActivity?.startedAt) {
+    const activeStartMs = tsMs(liveActivity.startedAt);
+    if (Number.isFinite(activeStartMs)) liveWorkingSince = new Date(Math.max(activeStartMs, realSettledEndMs)).toISOString();
+  }
+
+  const workingCycles = [];
+  for (const cyc of cycles) {
+    const cycSamples = [...cyc.samples];
+    const unreliable = cycSamples.length > 0 && cycSamples.every(x => x.status === 'unreliable');
+    const tokens = unreliable ? 0 : cycSamples.reduce((sum, x) => sum + (x.totalOut ?? x.responseTokens ?? 0), 0);
+    let sec = intervalsMs(mergeIntervals(cyc.intervals)) / 1000;
+    if (sec <= 0 && cycSamples.length) {
+      sec = cycSamples.reduce((sum, x) => sum + (x.ttft ?? 0) + (x.fullGenSeconds ?? x.duration ?? 0), 0);
+    }
+    if (!unreliable && tokens > 0 && sec >= 0.25 && sec < 7200) {
+      workingCycles.push({ tps: Math.round((tokens / sec) * 100) / 100, duration: Math.round(sec * 100) / 100, tokens });
+    } else if (!unreliable && tokens === 0 && cyc.hasError && sec >= 5 && sec < 7200) {
+      workingCycles.push({ tps: 0, duration: Math.round(sec * 100) / 100, tokens: 0 });
+    }
+  }
+  const workingHistory = workingCycles.slice(-30);
+  const allUnreliable = accepted.length === 0 && excludedTiming > 0 && !phaseCounts.retry;
+  const workingTps = allUnreliable
+    ? null
+    : (workingSeconds > 0 && counts.output > 0
+      ? counts.output / workingSeconds
+      : (workingSeconds >= 5 && phaseCounts.retry > 0 && counts.output === 0 ? 0 : null));
+  const latest = samples.at(-1) || null;
+  const latestWorkingTps = latest?.status === 'unreliable' ? null : (workingCycles.length ? workingCycles.at(-1).tps : null);
+
   const outputSamples = samples.filter(s => typeof s.outputTps === 'number' && Number.isFinite(s.outputTps) && s.outputTps > 0 && s.outputTps < 2000 && !s.reasons.length);
   const totalGenSeconds = outputSamples.reduce((sum, s) => sum + s.fullGenSeconds, 0);
   const totalGenTokens = outputSamples.reduce((sum, s) => sum + s.totalOut, 0);
@@ -385,9 +821,224 @@ export function trajectoryMetrics(response) {
     tps: Math.round((s.outputTps ?? s.tps) * 100) / 100,
     duration: Math.round((s.fullGenSeconds ?? s.duration) * 100) / 100,
   }));
-  const latest = samples.at(-1) || null;
+  const breakdownPhases = [];
+  for (const id of PHASE_ORDER) {
+    const sec = Math.round((intervalsMs(mergedByPhase[id]) / 1000) * 100) / 100;
+    const count = phaseCounts[id] || 0;
+    if (sec > 0 || count > 0) breakdownPhases.push({ id, count, seconds: sec });
+  }
+  const workBreakdown = {
+    totalSeconds: Math.round(workingSeconds * 100) / 100,
+    outputTokens: counts.output,
+    streamSeconds: Math.round(totalGenSeconds * 100) / 100,
+    streamTps: outputTps !== null ? Math.round(outputTps * 100) / 100 : null,
+    phases: breakdownPhases,
+  };
+  let latestPendingTtft = null;
+  if (generators.length === 0 || lastGenStep >= 0) {
+    for (let i = lastGenStep + 1; i < steps.length; i++) {
+      if (!isPlannerStep(steps[i])) continue;
+      const w = plannerStepTtft(steps[i]);
+      if (w !== null) {
+        ttftValues.push(w);
+        latestPendingTtft = w;
+      }
+    }
+  }
+  const recentTtfts = ttftValues.slice(-30);
+  const avgTtftSeconds = recentTtfts.length ? recentTtfts.reduce((sum, v) => sum + v, 0) / recentTtfts.length : null;
   const lastGen = [...generators].reverse().find(g => g.chatModel) || null;
   const lastChat = lastGen?.chatModel;
+
+  // Build recent turn step/error timeline (privacy-safe enums + tool names only) & previous-turn failure banner.
+  let previousFailure = null;
+  let traceStart = lastUserInputStep >= 0 ? lastUserInputStep + 1 : 0;
+  let traceEnd = steps.length;
+  if (lastUserInputStep > 0) {
+    let prevUserIdx = -1;
+    for (let k = lastUserInputStep - 1; k >= 0; k--) {
+      if (/USER_INPUT/i.test(String(steps[k]?.type || ''))) { prevUserIdx = k; break; }
+    }
+    const prevErrs = [];
+    for (let k = prevUserIdx + 1; k < lastUserInputStep; k++) {
+      if (isErrorStep(steps[k])) prevErrs.push(steps[k]);
+      else if (isPlannerStep(steps[k]) || isToolStep(steps[k])) prevErrs.length = 0;
+    }
+    if (prevErrs.length) {
+      const lastPrevErr = prevErrs.at(-1);
+      const info = stepErrorInfo(lastPrevErr);
+      const errTs = tsMs(lastPrevErr?.metadata?.c ?? lastPrevErr?.metadata?.createdAt);
+      previousFailure = {
+        count: prevErrs.length,
+        kind: info?.kind || 'api-error',
+        ...(info?.detail ? { detail: info.detail } : {}),
+        ...(Number.isFinite(errTs) ? { lastAt: new Date(errTs).toISOString() } : {}),
+      };
+    }
+  }
+  const hasTraceContentAfterUser = steps.slice(traceStart).some(s => isPlannerStep(s) || isToolStep(s) || isErrorStep(s) || isCheckpointStep(s) || isCompactSystemStep(s));
+  if (!hasTraceContentAfterUser && !isRunning && lastUserInputStep > 0) {
+    let prevUserIdx = -1;
+    for (let k = lastUserInputStep - 1; k >= 0; k--) {
+      if (/USER_INPUT/i.test(String(steps[k]?.type || ''))) { prevUserIdx = k; break; }
+    }
+    traceStart = prevUserIdx + 1;
+    traceEnd = lastUserInputStep;
+  }
+  const traceItems = [];
+  const consumedLogKeys = new Set();
+  let traceAnchorMs = traceStart === lastUserInputStep + 1 ? lastUserInputMs : tsMs(steps[traceStart - 1]?.metadata?.c ?? steps[traceStart - 1]?.metadata?.createdAt);
+  let errSeq = 0;
+  for (let i = traceStart; i < traceEnd; i++) {
+    const s = steps[i], m = s?.metadata;
+    if (!s || typeof s !== 'object') continue;
+    if (isCompactSystemStep(s)) {
+      const startedAt = Number.isFinite(lastUserInputMs) ? new Date(lastUserInputMs).toISOString() : undefined;
+      traceItems.push({ kind: 'compact', stage: 'compacting', tool: '/compact', status: isRunning && i === traceEnd - 1 ? 'running' : 'done', ...(startedAt ? { startedAt } : {}) });
+      continue;
+    }
+    if (isErrorStep(s)) {
+      errSeq++;
+      const errMs = tsMs(m?.c ?? m?.createdAt);
+      const info = stepErrorInfo(s);
+      const dur = Number.isFinite(errMs) && Number.isFinite(traceAnchorMs) && errMs > traceAnchorMs && errMs - traceAnchorMs < 7200000
+        ? Math.round(((errMs - traceAnchorMs) / 1000) * 10) / 10 : undefined;
+      traceItems.push({
+        kind: 'error',
+        stage: 'retry',
+        status: 'error',
+        attempt: info?.attempt || errSeq,
+        errKind: info?.kind || 'api-error',
+        ...(info?.detail ? { errDetail: info.detail } : {}),
+        ...(Number.isFinite(traceAnchorMs) ? { startedAt: new Date(traceAnchorMs).toISOString() } : {}),
+        ...(Number.isFinite(errMs) ? { completedAt: new Date(errMs).toISOString() } : {}),
+        ...(dur !== undefined ? { durationSec: dur } : {}),
+      });
+      if (Number.isFinite(errMs)) traceAnchorMs = errMs;
+      continue;
+    }
+    if (isCheckpointStep(s)) {
+      const cs = tsMs(m?.startedAt ?? m?.createdAt), ce = tsMs(m?.completedAt);
+      const done = isCompletedCheckpoint(s);
+      if (done && Array.isArray(response.logRetries) && response.logRetries.length) {
+        let lrAnchor = Number.isFinite(cs) ? cs : traceAnchorMs;
+        for (const lr of response.logRetries) {
+          if (!lr || typeof lr !== 'object') continue;
+          const lm = tsMs(lr.at);
+          if (!Number.isFinite(lm)) continue;
+          if (Number.isFinite(cs) && lm < cs - 1000) continue;
+          if (Number.isFinite(ce) && lm > ce + 1000) continue;
+          consumedLogKeys.add(`${lr.at}:${lr.attempt || 1}`);
+          const dur = Number.isFinite(lrAnchor) && lm > lrAnchor ? Math.round(((lm - lrAnchor) / 1000) * 10) / 10 : undefined;
+          traceItems.push({
+            kind: 'error', stage: 'retry', status: 'error', source: 'log',
+            tool: '/compact',
+            attempt: lr.attempt || 1, errKind: lr.kind || 'api-error',
+            ...(lr.detail ? { errDetail: lr.detail } : {}),
+            ...(Number.isFinite(lrAnchor) ? { startedAt: new Date(lrAnchor).toISOString() } : {}),
+            completedAt: lr.at,
+            ...(dur !== undefined ? { durationSec: dur } : {}),
+          });
+          lrAnchor = lm;
+        }
+      }
+      traceItems.push({
+        kind: 'compact', stage: 'compacting', tool: '/compact', status: done ? 'done' : 'running',
+        ...(Number.isFinite(cs) ? { startedAt: new Date(cs).toISOString() } : {}),
+        ...(Number.isFinite(ce) ? { completedAt: new Date(ce).toISOString() } : {}),
+        ...(Number.isFinite(cs) && Number.isFinite(ce) && ce >= cs ? { durationSec: Math.round(((ce - cs) / 1000) * 10) / 10 } : {}),
+      });
+      if (Number.isFinite(ce)) traceAnchorMs = ce;
+      else if (Number.isFinite(cs)) traceAnchorMs = cs;
+      continue;
+    }
+    if (isToolStep(s)) {
+      const ts = tsMs(m?.s ?? m?.startedAt ?? m?.createdAt), te = tsMs(m?.e ?? m?.completedAt);
+      const stStr = String(s.status || '');
+      const failed = /FAILED|ERROR|CANCELLED|CANCELED|STOPPED/i.test(stStr);
+      const done = Number.isFinite(te) || SETTLED_STEP_STATUS_RE.test(stStr);
+      const toolName = safeToolName(s);
+      traceItems.push({
+        kind: 'tool', stage: toolCategory(s), ...(toolName ? { tool: toolName } : {}),
+        status: failed ? 'error' : done ? 'done' : 'running',
+        ...(Number.isFinite(ts) ? { startedAt: new Date(ts).toISOString() } : {}),
+        ...(Number.isFinite(te) ? { completedAt: new Date(te).toISOString() } : {}),
+        ...(Number.isFinite(ts) && Number.isFinite(te) && te >= ts ? { durationSec: Math.round(((te - ts) / 1000) * 10) / 10 } : {}),
+      });
+      if (Number.isFinite(te)) traceAnchorMs = te;
+      else if (Number.isFinite(ts)) traceAnchorMs = ts;
+      continue;
+    }
+    if (isPlannerStep(s)) {
+      errSeq = 0;
+      const isAct = i === activePlannerIdx;
+      const cMs = tsMs(m?.c ?? m?.createdAt);
+      const wMs = typeof m?.w === 'number' && Number.isFinite(m.w) ? m.w : NaN;
+      const vMs = Number.isFinite(tsMs(m?.viewableAt)) ? tsMs(m?.viewableAt) : (Number.isFinite(cMs) && Number.isFinite(wMs) ? cMs + wMs : NaN);
+      const fRaw = tsMs(m?.finishedGeneratingAt ?? m?.e);
+      const gMs = typeof m?.g === 'number' && Number.isFinite(m.g) ? m.g : NaN;
+      const fMs = Number.isFinite(fRaw) ? fRaw : (Number.isFinite(vMs) && Number.isFinite(gMs) ? vMs + gMs : NaN);
+      const pr = s.plannerResponse;
+      const toolOnly = Boolean(pr && typeof pr === 'object' && Array.isArray(pr.toolCalls) && pr.toolCalls.length > 0 && !String(pr.response || '').trim());
+      const tdMs = typeof m?.td === 'number' && Number.isFinite(m.td) ? m.td : (() => { const sec = seconds(pr?.thinkingDuration); return sec !== null ? Math.round(sec * 1000) : NaN; })();
+      const spanMs = Number.isFinite(cMs) && Number.isFinite(fMs) && fMs >= cMs ? fMs - cMs : (Number.isFinite(wMs) || Number.isFinite(gMs) ? (wMs || 0) + (gMs || 0) : NaN);
+      const stStr = String(s.status || '');
+      const hasFirstTok = stepHasOutput(s);
+      const stage = isAct
+        ? (!hasFirstTok ? 'wait' : liveActivity?.stage || 'generating')
+        : (toolOnly ? 'tool-calling' : Number.isFinite(tdMs) && tdMs > 0 ? 'thinking' : 'output');
+      const sb = isAct ? plannerStreamBytes(pr) : 0;
+      traceItems.push({
+        kind: 'planner',
+        stage,
+        ...(toolOnly ? { tool: 'tool_calls' } : {}),
+        status: isAct || /RUNNING|GENERATING|STREAMING|PENDING/i.test(stStr) ? 'running' : 'done',
+        ...(Number.isFinite(cMs) ? { startedAt: new Date(cMs).toISOString() } : {}),
+        ...(Number.isFinite(fMs) ? { completedAt: new Date(fMs).toISOString() } : {}),
+        ...(Number.isFinite(spanMs) && spanMs >= 0 ? { durationSec: Math.round((spanMs / 1000) * 10) / 10 } : {}),
+        ...(sb > 0 ? { streamBytes: sb } : {}),
+      });
+      if (Number.isFinite(fMs)) traceAnchorMs = fMs;
+      else if (Number.isFinite(vMs)) traceAnchorMs = vMs;
+      else if (Number.isFinite(cMs)) traceAnchorMs = cMs;
+    }
+  }
+  if (isRunning && liveActivity && activePlannerIdx < 0 && traceItems.every(it => it.status !== 'running' || it.tool === '/compact')) {
+    const floorMs = tsMs(firstTokenWaitStartedAt) || 0;
+    const logs = Array.isArray(response.logRetries) ? response.logRetries.filter(lr => lr && tsMs(lr.at) >= floorMs - 1000 && !consumedLogKeys.has(`${lr.at}:${lr.attempt || 1}`)) : [];
+    let lrAnchor = floorMs || NaN;
+    for (const lr of logs) {
+      const errMs = tsMs(lr.at);
+      const dur = Number.isFinite(errMs) && Number.isFinite(lrAnchor) && errMs > lrAnchor ? Math.round(((errMs - lrAnchor) / 1000) * 10) / 10 : undefined;
+      traceItems.push({
+        kind: 'error', stage: 'retry', status: 'error', source: 'log',
+        attempt: lr.attempt || 1, errKind: lr.kind || 'api-error',
+        ...(lr.detail ? { errDetail: lr.detail } : {}),
+        ...(Number.isFinite(lrAnchor) ? { startedAt: new Date(lrAnchor).toISOString() } : {}),
+        completedAt: lr.at,
+        ...(dur !== undefined ? { durationSec: dur } : {}),
+      });
+      if (Number.isFinite(errMs)) lrAnchor = errMs;
+    }
+    if (liveActivity.stage === 'retry' || liveActivity.stage === 'wait' || liveActivity.stage === 'compacting') {
+      if (traceItems.length && traceItems.at(-1).tool === '/compact' && traceItems.at(-1).status === 'running' && !logs.length) {
+        traceItems.at(-1).startedAt = liveActivity.startedAt || traceItems.at(-1).startedAt;
+      } else {
+        traceItems.push({
+          kind: liveActivity.stage === 'retry' ? 'error' : liveActivity.stage === 'compacting' ? 'compact' : 'wait',
+          stage: liveActivity.stage,
+          status: 'running',
+          ...(liveActivity.tool ? { tool: liveActivity.tool } : {}),
+          ...(liveActivity.stage === 'retry' ? { attempt: (liveActivity.retryAttempts || 0) + 1 } : {}),
+          ...(liveActivity.errKind ? { errKind: liveActivity.errKind } : {}),
+          ...(liveActivity.errDetail ? { errDetail: liveActivity.errDetail } : {}),
+          ...(liveActivity.startedAt ? { startedAt: liveActivity.startedAt } : {}),
+        });
+      }
+    }
+  }
+  const recentTrace = traceItems.slice(-10);
+
   return {
     source: 'Antigravity request metadata', status: response.status || null,
     conversationId: trajectory.cascadeId || null,
@@ -396,10 +1047,15 @@ export function trajectoryMetrics(response) {
     cache:{...cache,totalTokens:cache.inputTokens+cache.outputTokens,hitRate:cache.inputTokens>0?cache.cachedTokens/cache.inputTokens:null,complete:cache.missingRequests===0},
     tps: streamingSeconds > 0 ? sampledTokens / streamingSeconds : null, latestTps: latest?.status === 'ok' ? latest.tps : null,
     outputTps, latestOutputTps,
+    workingTps, latestWorkingTps, workingSeconds, workingHistory, workBreakdown,
     latestRateStatus: latest?.status ?? 'missing',
     rateBasis: basisSamples.length && basisSamples.every(s => s.basis === 'response') ? 'response' : 'all-output',
-    streamingSeconds, modelSeconds, toolSeconds, ttftSeconds: ttftSamples ? ttftSeconds / ttftSamples : null,
-    liveTiming: { isRunning, activeModelStartedAt, activeToolStartedAt },
+    streamingSeconds, modelSeconds, toolSeconds, ttftSeconds: avgTtftSeconds,
+    latestTtftSeconds: latestPendingTtft ?? latest?.ttft ?? null,
+    liveTiming: { isRunning, activeModelStartedAt, activeToolStartedAt, waitingFirstToken, firstTokenWaitStartedAt, waitingRequestKey, liveWorkingSince, lastSettledEndAt },
+    liveActivity,
+    recentTrace,
+    previousFailure,
     liveStream,
     tpsHistory,
     latestShortSample: latest?.status === 'ok' && latest.duration < 1, model: latest?.model || null,

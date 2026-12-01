@@ -14,8 +14,9 @@ const preview=process.argv.includes('--preview');
 const html=panelPageSource();
 const code=panelAppSource(),requests=[],errors=[],results=[];
 const id='11111111-1111-1111-1111-111111111111';
-let prefs={language:'en',revision:1},metricsCalls=0,failMetrics=false,rate=38.7;
-const sample=()=>({connection:'live',serverTime:new Date().toISOString(),quotaUpdatedAt:new Date().toISOString(),preferences:prefs,groups:[{id:'gemini',name:'Gemini',windows:{'5h':{available:true,remaining:.8,resetAt:new Date(Date.now()+3600000).toISOString()},weekly:{available:true,remaining:.75,resetAt:new Date(Date.now()+86400000).toISOString()}}}],speed:trajectoryMetrics({trajectory:{cascadeId:id,steps:[{type:'USER_INPUT'}],generatorMetadata:Array.from({length:23},(_,i)=>({chatModel:{modelDisplayName:'Gemini 3.8 Flash',streamingDuration:(100/rate)+'s',timeToFirstToken:'1.2s',usage:{messageId:'fixture-'+i,inputTokens:100,cacheReadTokens:300,outputTokens:100,responseOutputTokens:100,cacheWriteTokens:0,apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},chatStartMetadata:{contextWindowMetadata:{estimatedTokensUsed:20000,maxContextTokens:100000}}}}))}})});
+let prefs={language:'en',revision:1},metricsCalls=0,failMetrics=false,rate=38.7,customSpeed=null;
+const workRate=r=>(100/(1.2+100/r)).toFixed(1);
+const sample=()=>({connection:'live',serverTime:new Date().toISOString(),quotaUpdatedAt:new Date().toISOString(),preferences:prefs,groups:[{id:'gemini',name:'Gemini',windows:{'5h':{available:true,remaining:.8,resetAt:new Date(Date.now()+3600000).toISOString()},weekly:{available:true,remaining:.75,resetAt:new Date(Date.now()+86400000).toISOString()}}}],speed:customSpeed||trajectoryMetrics({trajectory:{cascadeId:id,steps:[{type:'USER_INPUT'}],generatorMetadata:Array.from({length:23},(_,i)=>({chatModel:{modelDisplayName:'Gemini 3.8 Flash',streamingDuration:(100/rate)+'s',timeToFirstToken:'1.2s',usage:{messageId:'fixture-'+i,inputTokens:100,cacheReadTokens:300,outputTokens:100,responseOutputTokens:100,cacheWriteTokens:0,apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},chatStartMetadata:{contextWindowMetadata:{estimatedTokensUsed:20000,maxContextTokens:100000}}}}))}})});
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost'),path=url.pathname;requests.push(path);
  if(path==='/api/metrics'||path==='/api/preferences'){
@@ -53,7 +54,13 @@ try{
   await page.goto(base+(mode==='opaque-iframe'?'/frame':mode==='early-classic'?'/?sync':''));
   const view=mode==='opaque-iframe'?page.frameLocator('iframe'):page;
   await view.locator('#strip-tps').waitFor();
-  await view.locator('#strip-tps').filter({hasText:'38.7'}).waitFor();
+  await view.locator('#strip-tps').filter({hasText:workRate(38.7)}).waitFor();
+  assert.match(await view.locator('#work-decode-tag').textContent(),/Decode 38\.7/);
+  await view.locator('#work-toggle').click();
+  await view.locator('#work-panel[data-open="true"]').waitFor();
+  assert.ok(await view.locator('#work-rows .work-row').count()>=2);
+  await view.locator('#work-toggle').click();
+  await view.locator('#work-panel[data-open="false"]').waitFor();
   assert.deepEqual(await view.locator('.metric-label span').allTextContents(),['Speed','Cache','Context']);
   assert.ok(await view.locator('#strip-tps').evaluate(e=>parseFloat(getComputedStyle(e).fontSize))>=18);
   assert.equal(await view.locator('#strip-cache').textContent(),'75.0%');assert.equal(await view.locator('#strip-context').textContent(),'20%');
@@ -79,24 +86,93 @@ try{
   assert.deepEqual(await frame(),initialFrame,'Language switches must not resize the frame');
   await mkdir(join(repo,'.data/sidebar-design'),{recursive:true});
   for(const name of ['speed','cache','context']){await view.locator(`[data-card=${name}]`).click();await view.locator(`#${name}-card`).evaluate(e=>e.scrollTop=0);await page.waitForTimeout(180);await page.screenshot({path:join(repo,`.data/sidebar-design/${mode}-${name}-zh.png`)});}
-  rate=51.2;await view.locator('#refresh-button').click();await view.locator('#strip-tps').filter({hasText:'51.2'}).waitFor();
+  rate=51.2;await view.locator('#refresh-button').click();await view.locator('#strip-tps').filter({hasText:workRate(51.2)}).waitFor();
   const installed=await view.locator('html').evaluate(()=>window.__agPulsePanelInstalled);assert.equal(installed,true);
   results.push({mode,tokens:true,context:true,language:true,manualRefresh:true});await page.close();
  }
  for(const width of [280,360,440]){
   const page=await browser.newPage({viewport:{width,height:800}});page.on('pageerror',e=>errors.push(e.message));prefs={language:'en',revision:1};
-  await page.goto(base);await page.locator('#strip-tps').filter({hasText:'51.2'}).waitFor();
+  await page.goto(base);await page.locator('#strip-tps').filter({hasText:workRate(51.2)}).waitFor();
   const size=()=>page.locator('.widget').evaluate(e=>({width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,overflow:e.scrollWidth>e.clientWidth}));const initial=await size();assert.equal(initial.overflow,false);
   for(const name of ['speed','cache','context']){await page.locator(`[data-card=${name}]`).click();assert.deepEqual(await size(),initial);}
   await page.screenshot({path:join(repo,`.data/sidebar-design/width-${width}.png`)});await page.close();
  }
  const page=await browser.newPage();page.on('pageerror',e=>errors.push(e.message));prefs={language:'en',revision:1};failMetrics=true;
  await page.goto(base);await page.waitForFunction(()=>document.getElementById('health-note').textContent.length>0);
- failMetrics=false;rate=61.3;await page.locator('#strip-tps').filter({hasText:'61.3'}).waitFor();
+ failMetrics=false;rate=61.3;await page.locator('#strip-tps').filter({hasText:workRate(61.3)}).waitFor();
  // A duplicate script must not start another poll/listener tree.
  const appUrl=await page.locator('script[src*="/app.js"]').getAttribute('src');await page.addScriptTag({url:base+appUrl});await page.waitForTimeout(300);
- const before=metricsCalls;rate=62.4;await page.locator('#refresh-button').click();await page.locator('#strip-tps').filter({hasText:'62.4'}).waitFor();
+ const before=metricsCalls;rate=62.4;await page.locator('#refresh-button').click();await page.locator('#strip-tps').filter({hasText:workRate(62.4)}).waitFor();
  assert.equal(metricsCalls-before,1);assert.deepEqual(errors,[]);
+
+ // Verify sidecar panel First Token live stopwatch, highlight, TPS chart TTFT hold, and revert to Avg TTFT
+ const waitStartedIso=new Date(Date.now()-350).toISOString();
+ customSpeed=trajectoryMetrics({
+  status:'CASCADE_RUN_STATUS_RUNNING',
+  trajectory:{
+   cascadeId:id,
+   steps:[
+    {type:'CORTEX_STEP_TYPE_USER_INPUT'},
+    {type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',status:'CORTEX_STEP_STATUS_GENERATING',metadata:{createdAt:waitStartedIso},plannerResponse:{}},
+   ],
+   generatorMetadata:[{stepIndices:[],chatModel:{modelDisplayName:'Gemini 3.8 Flash',streamingDuration:'2s',timeToFirstToken:'1.2s',usage:{messageId:'fixture-0',inputTokens:100,cacheReadTokens:300,outputTokens:100,responseOutputTokens:100,cacheWriteTokens:0,apiProvider:'API_PROVIDER_GOOGLE_GEMINI'}}}],
+  },
+ });
+ await page.locator('#refresh-button').click();
+ await page.locator('#ttft-label').filter({hasText:'First Token'}).waitFor();
+ assert.equal(await page.locator('#ttft-cell').evaluate(el=>el.classList.contains('ttft-waiting')),true);
+ const panelT1=parseFloat(await page.locator('#ttft').textContent());
+ await page.waitForTimeout(260);
+ const panelT2=parseFloat(await page.locator('#ttft').textContent());
+ assert.ok(panelT2>panelT1+0.15,`Panel First Token stopwatch must tick upward: ${panelT1} -> ${panelT2}`);
+
+ const firstTokenIso=new Date(Date.parse(waitStartedIso)+1850).toISOString();
+ customSpeed=trajectoryMetrics({
+  status:'CASCADE_RUN_STATUS_RUNNING',
+  trajectory:{
+   cascadeId:id,
+   steps:[
+    {type:'CORTEX_STEP_TYPE_USER_INPUT'},
+    {type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',status:'CORTEX_STEP_STATUS_GENERATING',metadata:{createdAt:waitStartedIso,viewableAt:firstTokenIso},plannerResponse:{thinking:'First chunk',response:''}},
+   ],
+   generatorMetadata:[{stepIndices:[],chatModel:{modelDisplayName:'Gemini 3.8 Flash',streamingDuration:'2s',timeToFirstToken:'1.2s',usage:{messageId:'fixture-0',inputTokens:100,cacheReadTokens:300,outputTokens:100,responseOutputTokens:100,cacheWriteTokens:0,apiProvider:'API_PROVIDER_GOOGLE_GEMINI'}}}],
+  },
+ });
+ await page.locator('#refresh-button').click();
+ await page.locator('#tps-chart-hover').filter({hasText:'TTFT 1.85s'}).waitFor();
+ assert.equal(await page.locator('#ttft-cell').evaluate(el=>el.classList.contains('ttft-landed')&&!el.classList.contains('ttft-waiting')),true);
+ assert.equal(await page.locator('#ttft').textContent(),'1.85s');
+ customSpeed=null;
+ await page.waitForFunction(()=>document.getElementById('ttft-label')?.textContent==='Avg TTFT',{timeout:5000});
+ assert.equal(await page.locator('#tps-chart-hover').textContent(),'');
+ assert.equal(await page.locator('#ttft-cell').evaluate(el=>el.classList.contains('ttft-waiting')||el.classList.contains('ttft-landed')),false);
+
+ // Verify #work-trace-box renders sanitized recentTrace, tool names, and previousFailure without exposing hidden internals
+ customSpeed={
+  ...trajectoryMetrics({
+   status:'CASCADE_RUN_STATUS_RUNNING',
+   lastUserInputTime:new Date(Date.now()-15000).toISOString(),
+   logRetries:[{at:new Date(Date.now()-4000).toISOString(),attempt:1,kind:'stream-timeout',detail:'10m0s'}],
+   trajectory:{
+    cascadeId:id,
+    steps:[
+     {type:'CORTEX_STEP_TYPE_USER_INPUT',metadata:{createdAt:new Date(Date.now()-60000).toISOString()}},
+     {type:'CORTEX_STEP_TYPE_ERROR_MESSAGE',metadata:{createdAt:new Date(Date.now()-50000).toISOString()},error:{kind:'conn-closed',detail:'wsasend'}},
+     {type:'CORTEX_STEP_TYPE_USER_INPUT',metadata:{createdAt:new Date(Date.now()-15000).toISOString()}},
+     {type:'CORTEX_STEP_TYPE_RUN_COMMAND',status:'CORTEX_STEP_STATUS_RUNNING',metadata:{startedAt:new Date(Date.now()-3000).toISOString(),toolCall:{name:'run_command'}}},
+    ],
+    generatorMetadata:[],
+   },
+  }),
+ };
+ await page.locator('#refresh-button').click();
+ await page.locator('#work-trace-box:not([hidden])').waitFor();
+ assert.match(await page.locator('#work-prev-fail').textContent(),/wsasend/i);
+ assert.match(await page.locator('#work-trace-list').textContent(),/run_command/);
+ assert.match(await page.locator('#work-stage').textContent(),/run_command/);
+ customSpeed=null;
+
+ assert.deepEqual(errors,[]);
  assert.equal(requests.some(p=>['/format.mjs','/i18n.js','/theme.js'].includes(p)),false);
  await mkdir(join(repo,'.data/issue11'),{recursive:true});await page.screenshot({path:join(repo,'.data/issue11/panel-regression.png')});
  console.log(JSON.stringify({checks:results,automaticRecovery:true,duplicateInitSafe:true,moduleRequests:0,pageErrors:errors}));

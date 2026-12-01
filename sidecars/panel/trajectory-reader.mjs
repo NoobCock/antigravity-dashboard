@@ -1,5 +1,7 @@
 // Statistics-only acquisition. Host schemas accept offsets, not page sizes.
 // Cached immutable prefixes are local numeric/structural projections only.
+import { seconds, toolCategoryCode } from './metrics.mjs';
+import { classifyErrorReason } from './trajectory-json.mjs';
 const settled=s=>/IDLE|DONE|COMPLETED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR/.test(String(s||''));
 const settledStep=s=>/DONE|COMPLETED|CLEARED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR|SKIPPED/i.test(String(s||''));
 const pendingCheckpoint=s=>/CHECKPOINT/i.test(String(s?.type||''))&&(s?.status?!settledStep(s.status):Boolean((s?.metadata?.startedAt||s?.metadata?.createdAt)&&!s?.metadata?.completedAt));
@@ -7,27 +9,57 @@ const pendingPlanner=s=>/PLANNER_RESPONSE/i.test(String(s?.type||''))&&/RUNNING|
 const pendingTool=s=>!/PLANNER_RESPONSE/i.test(String(s?.type||''))&&!settledStep(s?.status)&&Boolean(s?.metadata&&(s.metadata.startedAt||s.metadata.createdAt)&&!(s.metadata.completedAt||typeof s.metadata.e==='number')&&
  (/SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL/i.test(String(s.type||''))||s.metadata.toolCall));
 const parseTs=v=>typeof v==='number'?(Number.isFinite(v)?v:NaN):Date.parse(v||'');
+function parseDurMs(v){const s=seconds(v);return s!==null?Math.round(s*1000):NaN;}
 const COMPACT_EMPTY=Object.freeze({});
 const COMPACT_USER_INPUT=Object.freeze({type:'USER_INPUT'});
 const COMPACT_PLANNER_PLAIN=Object.freeze({type:'PLANNER_RESPONSE'});
 const COMPACT_TOOL_ONLY_PR=Object.freeze({toolCalls:Object.freeze([Object.freeze({})])});
 const COMPACT_PLANNER_TOOL_ONLY=Object.freeze({type:'PLANNER_RESPONSE',plannerResponse:COMPACT_TOOL_ONLY_PR});
-function compactHistoricalStep(s){
+export function compactHistoricalStep(s){
  if(!s||typeof s!=='object'||pendingCheckpoint(s)||pendingPlanner(s))return s;
  const typeStr=String(s.type||'');
  if(/CHECKPOINT/i.test(typeStr))return s;
- if(/USER_INPUT/i.test(typeStr))return COMPACT_USER_INPUT;
+ if(/USER_INPUT/i.test(typeStr)){
+  const meta=s.metadata&&typeof s.metadata==='object'?s.metadata:null;
+  const c=parseTs(meta?.c??meta?.createdAt);
+  return Number.isFinite(c)?{type:'USER_INPUT',metadata:{c}}:COMPACT_USER_INPUT;
+ }
  const meta=s.metadata&&typeof s.metadata==='object'?s.metadata:null;
+ if(/SYSTEM_MESSAGE/i.test(typeStr)){
+  const compact=s.compact===true||/\/compact\b|compacting\b|summarize\s+the\s+conversation/i.test(String(s.systemMessage?.message||''));
+  return compact?{type:'SYSTEM_MESSAGE',compact:true}:COMPACT_EMPTY;
+ }
+ if(/ERROR_MESSAGE/i.test(typeStr)){
+  const c=parseTs(meta?.c??meta?.createdAt);
+  const rawErr=s.error||(s.errorMessage?.error?(s.errorMessage.error.shortError?classifyErrorReason(s.errorMessage.error.shortError,s.errorMessage.error.code):classifyErrorReason('',s.errorMessage.error.code)):null);
+  return Number.isFinite(c)?{type:'ERROR_MESSAGE',metadata:{c},...(rawErr?{error:rawErr}:{})}:COMPACT_EMPTY;
+ }
  if(/PLANNER_RESPONSE/i.test(typeStr)){
   const pr=s.plannerResponse;
   const toolOnly=Boolean(pr&&typeof pr==='object'&&Array.isArray(pr.toolCalls)&&pr.toolCalls.length>0&&!String(pr.response||'').trim());
   const c=parseTs(meta?.c??meta?.createdAt);
+  const v=parseTs(meta?.viewableAt);
+  const f=parseTs(meta?.finishedGeneratingAt);
+  const endFallback=Number.isFinite(f)?f:parseTs(meta?.completedAt??meta?.e);
+  const w=typeof meta?.w==='number'&&Number.isFinite(meta.w)
+   ?meta.w
+   :(Number.isFinite(c)&&Number.isFinite(v)&&v>c?Math.round(v-c):NaN);
   const g=typeof meta?.g==='number'&&Number.isFinite(meta.g)
    ?meta.g
-   :(()=>{const v=parseTs(meta?.viewableAt),f=parseTs(meta?.finishedGeneratingAt);return Number.isFinite(v)&&Number.isFinite(f)&&f-v>=250?f-v:NaN;})();
-  const hasC=Number.isFinite(c),hasG=Number.isFinite(g)&&g>=250;
-  if(!hasC&&!hasG)return toolOnly?COMPACT_PLANNER_TOOL_ONLY:COMPACT_PLANNER_PLAIN;
-  const cm=hasC&&hasG?{c,g}:hasC?{c}:{g};
+   :(Number.isFinite(v)&&Number.isFinite(f)&&f-v>=250?f-v:NaN);
+  const td=typeof meta?.td==='number'&&Number.isFinite(meta.td)
+   ?meta.td
+   :parseDurMs(pr?.thinkingDuration);
+  const hasC=Number.isFinite(c),hasW=Number.isFinite(w)&&w>0&&w<3600000,hasG=Number.isFinite(g)&&g>=250;
+  const needE=Number.isFinite(endFallback)&&!(hasC&&hasW&&hasG);
+  const hasTd=Number.isFinite(td)&&td>0;
+  if(!hasC&&!hasW&&!hasG&&!needE&&!hasTd)return toolOnly?COMPACT_PLANNER_TOOL_ONLY:COMPACT_PLANNER_PLAIN;
+  const cm={};
+  if(hasC)cm.c=c;
+  if(hasW)cm.w=w;
+  if(hasG)cm.g=g;
+  if(needE)cm.e=endFallback;
+  if(hasTd)cm.td=td;
   return toolOnly?{type:'PLANNER_RESPONSE',metadata:cm,plannerResponse:COMPACT_TOOL_ONLY_PR}:{type:'PLANNER_RESPONSE',metadata:cm};
  }
  const isTool=/SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL/i.test(typeStr)||Boolean(meta?.toolCall);
@@ -35,7 +67,14 @@ function compactHistoricalStep(s){
   const endMs=parseTs(meta?.e??meta?.completedAt);
   if(Number.isFinite(endMs)){
    const startMs=parseTs(meta?.s??meta?.startedAt??meta?.createdAt);
-   return Number.isFinite(startMs)?{type:'TOOL',metadata:{s:startMs,e:endMs}}:COMPACT_EMPTY;
+   if(!Number.isFinite(startMs))return COMPACT_EMPTY;
+   const k=meta?.k||toolCategoryCode(typeStr,meta?.toolCall?.name);
+   const rawName=String(meta?.n??meta?.toolCall?.name??'').trim();
+   const nm=/^[a-z0-9_.:-]{1,64}$/i.test(rawName)?rawName:'';
+   const compactMeta={s:startMs,e:endMs};
+   if(k!=='o')compactMeta.k=k;
+   if(nm)compactMeta.n=nm;
+   return {type:'TOOL',metadata:compactMeta};
   }
   return settledStep(s.status)?COMPACT_EMPTY:s;
  }
@@ -251,7 +290,7 @@ export class TrajectoryReader {
    // A growing host may return newer metadata than the step-count snapshot.
    // Do not cache or persist a mixed/incomplete revision.
    if(generators.some(g=>(g.stepIndices||[]).some(i=>Number.isInteger(i)&&i>=steps.length)))throw new Error('会话仍在更新，请等待下一次刷新');
-   const value={trajectory:{cascadeId:id,steps,generatorMetadata:generators},numTotalSteps:steps.length,numTotalGeneratorMetadata:generators.length,status:summary.status};
+   const value={trajectory:{cascadeId:id,steps,generatorMetadata:generators},numTotalSteps:steps.length,numTotalGeneratorMetadata:generators.length,status:summary.status,...(summary.lastUserInputTime?{lastUserInputTime:summary.lastUserInputTime}:{})};
    assertCurrent();this.cachedBytes-=entry.bytes;entry.bytes=bytes;entry.stepBytes=stepBytes;entry.genBytes=genBytes;this.cachedBytes+=bytes;
    entry.data=value;entry.summary=summary;entry.mark=mark;entry.verifiedAt=this.client.now();this.entries.delete(id);this.entries.set(id,entry);
    this.trim(id);

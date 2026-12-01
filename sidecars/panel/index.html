@@ -60,8 +60,24 @@
         <div class="speed-grid">
           <div class="metric-cell" id="model-time-cell"><span class="cell-label"><i class="live-dot" aria-hidden="true"></i><span data-i18n="modelTime">Model time</span></span><strong id="model-time">—</strong></div>
           <div class="metric-cell" id="tool-time-cell"><span class="cell-label"><i class="live-dot" aria-hidden="true"></i><span data-i18n="toolTime">Tool time</span></span><strong id="tool-time">—</strong></div>
-          <div class="metric-cell"><span class="cell-label" data-i18n="ttft">Avg TTFT</span><strong id="ttft">—</strong></div>
+          <div class="metric-cell" id="ttft-cell"><span class="cell-label"><i class="live-dot" aria-hidden="true"></i><span id="ttft-label" data-i18n="ttft">Avg TTFT</span></span><strong id="ttft">—</strong></div>
           <div class="metric-cell"><span class="cell-label" data-i18n="tpsLastSession">Last / Avg</span><strong id="tps-last-avg">—</strong></div>
+        </div>
+        <div class="work-section" id="work-section" data-stage="">
+          <div class="work-trace-box" id="work-trace-box" hidden>
+            <div class="work-trace-head"><span data-i18n="workTraceTitle">Live turn activity</span><span class="work-prev-fail" id="work-prev-fail" hidden></span></div>
+            <div class="work-trace-list" id="work-trace-list"></div>
+          </div>
+          <div class="work-panel" id="work-panel" data-open="false" aria-hidden="true">
+            <div class="work-panel-inner" id="work-panel-inner">
+              <div class="work-rows" id="work-rows"></div>
+              <div class="seg-track work-track" id="work-track"></div>
+            </div>
+          </div>
+          <button type="button" class="work-toggle" id="work-toggle" aria-expanded="false" aria-controls="work-panel">
+            <span class="work-toggle-left"><i class="live-dot" id="work-live-dot" aria-hidden="true"></i><span class="work-stage" id="work-stage" data-i18n="workDetails">Working details</span></span>
+            <span class="work-toggle-right"><span class="work-decode" id="work-decode-tag"></span><svg class="work-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 9.8 8 6.2l3.5 3.6"/></svg></span>
+          </button>
         </div>
         <p class="card-footnote" id="speed-basis"></p>
       </article>

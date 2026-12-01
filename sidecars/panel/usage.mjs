@@ -332,9 +332,11 @@ export class DesktopUsage{
   syncing=false;lastSync=0;status='waiting';missingConversations=0;scope=null;
   async ingest(scope,id,raw,project=null){await this.ledger.ingest(scope,id,raw,project??this.store.projectForConversation?.(id)??null);}
   sync(){
+    if(!this.store.identity)return Promise.resolve();
     if(this.pending)return this.pending;
     const syncScope=this.store.identity,syncEpoch=this.store.epoch;
     this.syncing=true;this.status='syncing';
+    const isActiveStatus=s=>Boolean(s&&!/IDLE|DONE|COMPLETED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR/i.test(String(s)));
     this.pending=(async()=>{
       const scope=this.store.identity,epoch=this.store.epoch;if(!scope)return;
       const current=()=>scope===this.store.identity&&epoch===this.store.epoch;
@@ -343,8 +345,9 @@ export class DesktopUsage{
         if(!current())return;
         const projKey=c.project?.key||'';
         const key=scope+':'+c.id,mark=c.modifiedAt+':'+c.status+':'+projKey;
-        if(this.fingerprints.get(key)===mark&&!/RUNNING/.test(c.status||''))continue;
-        if(!/RUNNING/.test(c.status||'')&&await this.ledger.hasSynced?.(scope,c.id,c.modifiedAt)){
+        const active=isActiveStatus(c.status);
+        if(this.fingerprints.get(key)===mark&&!active)continue;
+        if(!active&&await this.ledger.hasSynced?.(scope,c.id,c.modifiedAt)){
           if(c.project)await this.ledger.setProject?.(scope,c.id,c.project);
           this.fingerprints.set(key,mark);
           continue;

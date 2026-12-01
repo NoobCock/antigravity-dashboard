@@ -37,6 +37,14 @@ test('pricing resolves published Gemini 4, Gemini 3.8, Claude 5.5/4.6, GPT-OSS a
   assert.equal(flashNov.input, 0.75);
   assert.equal(flashJan.input, 1.5);
 
+  const liveFlashModels = {
+    'Gemini 2.5 Flash': { id: 'gemini-2.5-flash', canonical: 'Gemini 2.5 Flash', input: { price: 0.3, schedule: null }, output: { price: 2.5, schedule: null }, cacheRead: { price: 0.03, schedule: null }, cacheWrite: { price: 0, schedule: null } },
+    'Gemini 2.5 Flash-Lite': { id: 'gemini-2.5-flash-lite', canonical: 'Gemini 2.5 Flash-Lite', input: { price: 0.1, schedule: null }, output: { price: 0.4, schedule: null }, cacheRead: { price: 0.01, schedule: null }, cacheWrite: { price: 0, schedule: null } },
+  };
+  const liveLite = resolveModelPricing('Gemini 2.5 Flash-Lite (Medium)', nov2026, { liveModels: liveFlashModels });
+  assert.equal(liveLite.canonical, 'Gemini 2.5 Flash-Lite');
+  assert.equal(liveLite.input, 0.1);
+
   const opus55 = resolveModelPricing('Claude Opus 5.5 (High)', nov2026);
   assert.equal(opus55.canonical, 'Claude Opus 5.5');
   assert.equal(opus55.input, 4.0);

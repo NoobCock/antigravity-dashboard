@@ -10,6 +10,7 @@ const SETTLED_RUN = /IDLE|DONE|COMPLETED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR
 function isSavedFreshForSummary(saved, summary) {
   if (!saved || !summary || !usableMetrics(saved.metrics)) return false;
   if (saved.metrics.rateVersion !== RATE_VERSION || saved.metrics.complete !== true) return false;
+  if (typeof saved.metrics.workingSeconds !== 'number' || !saved.metrics.workBreakdown) return false;
   if (!SETTLED_RUN.test(String(summary.status || ''))) return false;
   const count = Number(summary.stepCount);
   if (!Number.isSafeInteger(count) || count < 0 || saved.metrics.steps !== count) return false;
@@ -84,16 +85,20 @@ export class MetricsStore {
     return this.summaries;
   }
 
-  async session(id, force = false, { preferCached = false, signal = null } = {}) {
+  async session(id, force = false, { preferCached = false, forceSession = false, signal = null } = {}) {
     if (!GUID.test(id)) throw new Error('会话标识无效');
     if (signal?.aborted) { const err = new Error('请求已取消'); err.name = 'AbortError'; throw err; }
+    const bypassCache = Boolean(force || forceSession);
     const scope = this.identity, epoch = this.epoch;
     let entry = this.sessions.get(id);
     const cacheTtlMs = entry?.data?.liveTiming?.isRunning ? 450 : 1800;
-    const ramFresh = Boolean(!force && entry?.data && Date.now() - entry.updatedAt < cacheTtlMs);
+    const ramFresh = Boolean(!bypassCache && entry?.data && Date.now() - entry.updatedAt < cacheTtlMs);
     if (ramFresh) return entry.data;
-    const cachedSummary = this.client?.reader?.summaries?.[id] || null;
-    if (preferCached && !force) {
+    const reader = this.client?.reader;
+    const nowFn = () => typeof this.client?.now === 'function' ? this.client.now() : Date.now();
+    const summaryFresh = Boolean(reader?.summaries && (typeof reader.summaryAt !== 'number' || nowFn() - reader.summaryAt < 1800));
+    const cachedSummary = summaryFresh ? (reader.summaries[id] || null) : null;
+    if (preferCached && !bypassCache) {
       if (usableMetrics(entry?.data)) {
         const upToDate = Boolean(cachedSummary && isSavedFreshForSummary({ metrics: entry.data, savedAt: entry.savedAt || new Date(entry.updatedAt || 0).toISOString() }, cachedSummary));
         return { ...entry.data, conversationId: id, speedRefreshing: !upToDate };
@@ -113,13 +118,17 @@ export class MetricsStore {
       return null;
     }
     if (entry?.pending) {
-      if (!signal) return entry.pending;
-      return new Promise((resolve, reject) => {
-        const onAbort = () => { const err = new Error('请求已取消'); err.name = 'AbortError'; reject(err); };
-        if (signal.aborted) { onAbort(); return; }
-        signal.addEventListener('abort', onAbort, { once: true });
-        entry.pending.then(v => { signal.removeEventListener('abort', onAbort); resolve(v); }, e => { signal.removeEventListener('abort', onAbort); reject(e); });
-      });
+      if (!bypassCache) {
+        if (!signal) return entry.pending;
+        return new Promise((resolve, reject) => {
+          const onAbort = () => { const err = new Error('请求已取消'); err.name = 'AbortError'; reject(err); };
+          if (signal.aborted) { onAbort(); return; }
+          signal.addEventListener('abort', onAbort, { once: true });
+          entry.pending.then(v => { signal.removeEventListener('abort', onAbort); resolve(v); }, e => { signal.removeEventListener('abort', onAbort); reject(e); });
+        });
+      }
+      await entry.pending.catch(() => {});
+      if (scope !== this.identity || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
     }
     entry ||= {};
     this.sessions.set(id, entry);
@@ -131,22 +140,60 @@ export class MetricsStore {
         if (!current()) throw new Error('后台已重新连接，请等待刷新');
         if (saved) { loadedSaved = saved; entry.data = saved.metrics; entry.savedAt = saved.savedAt; }
       }
-      const summaryNow = this.client?.reader?.summaries?.[id] || null;
-      if (!force && summaryNow && isSavedFreshForSummary(loadedSaved || (entry.data ? { metrics: entry.data, savedAt: entry.savedAt } : null), summaryNow)) {
+      const summaryNow = !bypassCache
+        ? (typeof reader?.summary === 'function' ? await reader.summary(id, null, false).catch(() => null) : cachedSummary)
+        : null;
+      if (!current()) throw new Error('后台已重新连接，请等待刷新');
+      if (!bypassCache && summaryNow && isSavedFreshForSummary(loadedSaved || (entry.data ? { metrics: entry.data, savedAt: entry.savedAt } : null), summaryNow)) {
         entry.data = { ...entry.data, conversationId: id, contextRestored: false, restoredFromHistory: false };
         entry.updatedAt = Date.now();
         return entry.data;
       }
-      const raw = await this.client.trajectory(id,{force,signal});
+      let raw = await this.client.trajectory(id,{force:bypassCache,summary:bypassCache?undefined:(summaryNow||undefined),signal});
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
       if(this.onTrajectory&&scope){try{const proj=this.projectForConversation(id)||extractProjectFromSummary(this.client?.reader?.summaries?.[id],this.client?.reader?.summaries);await this.onTrajectory(scope,id,raw,proj);if(current())this.usagePersistenceError=false;}catch{if(current())this.usagePersistenceError=true;}}
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
+      const isRunningNow = /RUNNING|EXECUTING|IN_PROGRESS|GENERATING|STREAMING|PENDING|QUEUED|WORKING|STARTING/i.test(String(raw?.status || summaryNow?.status || ''));
+      const recentSteps = Array.isArray(raw?.trajectory?.steps) ? raw.trajectory.steps : [];
+      const hasCompact = recentSteps.some((s, idx, arr) => idx >= arr.length - 6 && (/SYSTEM_MESSAGE/i.test(String(s?.type || '')) && s?.compact || /CHECKPOINT/i.test(String(s?.type || ''))));
+      const hasRecentCheckpoint = recentSteps.some((s, idx, arr) => idx >= arr.length - 6 && /CHECKPOINT/i.test(String(s?.type || '')));
+      if ((isRunningNow || hasRecentCheckpoint) && typeof this.client.recentRetryLogs === 'function') {
+        const uiMs = Date.parse(raw?.lastUserInputTime || summaryNow?.lastUserInputTime || '');
+        if (Number.isFinite(uiMs) && (Date.now() - uiMs >= 10000 || hasCompact)) {
+          const logRetries = await this.client.recentRetryLogs(uiMs).catch(() => []);
+          if (!current()) throw new Error('后台已重新连接，请等待刷新');
+          if (logRetries.length) raw = { ...raw, logRetries };
+        }
+      }
       const fresh = trajectoryMetrics(raw);
       if (shouldKeepSaved(entry.data,fresh)) {
         entry.updatedAt = Date.now();
-        entry.data = {...entry.data,context:fresh.context,contextRestored:false,restoredFromHistory:true,savedAt:entry.savedAt || null};
+        entry.data = {
+          ...entry.data,
+          status: fresh.status ?? entry.data.status,
+          liveTiming: fresh.liveTiming,
+          liveActivity: fresh.liveActivity,
+          liveStream: fresh.liveStream,
+          recentTrace: fresh.recentTrace,
+          previousFailure: fresh.previousFailure,
+          ttftSeconds: fresh.requests >= (entry.data.requests || 0) && fresh.ttftSeconds != null ? fresh.ttftSeconds : entry.data.ttftSeconds,
+          latestTtftSeconds: fresh.latestTtftSeconds ?? entry.data.latestTtftSeconds ?? null,
+          ...(fresh.requests >= (entry.data.requests || 0) && typeof fresh.workingSeconds === 'number'
+            ? {
+                workingTps: fresh.workingTps,
+                latestWorkingTps: fresh.latestWorkingTps,
+                workingSeconds: fresh.workingSeconds,
+                workingHistory: fresh.workingHistory,
+                workBreakdown: fresh.workBreakdown,
+              }
+            : {}),
+          context: fresh.context,
+          contextRestored: false,
+          restoredFromHistory: true,
+          savedAt: entry.savedAt || null,
+        };
         if (fresh.context) {
-          try { const saved=await this.history.save(scope,id,entry.data); if(saved)entry.savedAt=saved.savedAt; }
+          try { const saved=await this.history.save(scope,id,entry.data); if(saved)entry.savedAt=saved.savedAt; if(current())this.persistenceError=null; }
           catch { this.persistenceError='统计暂时无法保存到本地'; }
         }
         if (!current()) throw new Error('后台已重新连接，请等待刷新');
@@ -165,7 +212,7 @@ export class MetricsStore {
     return entry.pending;
   }
 
-  async snapshot({ conversationId, force = false, preferCached = false, signal = null } = {}) {
+  async snapshot({ conversationId, force = false, preferCached = false, forceSession = false, signal = null } = {}) {
     let connection = 'live', error = null, speed = null, sessionError = null;
     try {
       const server = await this.client.discover();
@@ -183,7 +230,7 @@ export class MetricsStore {
       }
       const selected = conversationId || summaries[0]?.id;
       if (selected) {
-        try { speed = await this.session(selected, force, { preferCached, signal }); }
+        try { speed = await this.session(selected, force, { preferCached, forceSession, signal }); }
         catch (e) { if (e?.name === 'AbortError') throw e; sessionError = e.message; }
       }
     } catch (e) {

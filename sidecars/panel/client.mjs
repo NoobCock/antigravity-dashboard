@@ -1,8 +1,8 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, open, stat } from 'node:fs/promises';
 import { request } from 'node:http';
 import { platformPaths } from '../../compat/platform.mjs';
 import { discoverProcesses } from './discovery.mjs';
-import { TrajectoryJson } from './trajectory-json.mjs';
+import { TrajectoryJson, classifyErrorReason } from './trajectory-json.mjs';
 import { TrajectoryReader } from './trajectory-reader.mjs';
 import { readLocalSummaries } from './local-summaries.mjs';
 
@@ -191,4 +191,54 @@ export class AntigravityClient {
 
   resetTrajectories(){this.reader.reset();}
   trajectory(id,options){return this.reader.read(id,options);}
+
+  async recentRetryLogs(sinceMs = 0) {
+    const paths = this.paths?.();
+    const candidates = paths?.logCandidates || (paths?.log ? [paths.log] : []);
+    if (!candidates.length) return [];
+    const nowMs = this.now();
+    const nowDate = new Date(nowMs);
+    const tailBytes = 98304;
+    for (const file of candidates) {
+      let text = '';
+      try {
+        if (this.readLog === readFile) {
+          const st = await stat(file);
+          const start = Math.max(0, st.size - tailBytes);
+          const fh = await open(file, 'r');
+          try {
+            const len = Math.max(0, st.size - start);
+            const buf = Buffer.allocUnsafe(len);
+            const { bytesRead } = await fh.read(buf, 0, len, start);
+            text = buf.subarray(0, bytesRead).toString('utf8');
+          } finally { await fh.close(); }
+        } else {
+          const full = await this.readLog(file, 'utf8');
+          text = typeof full === 'string' && full.length > tailBytes ? full.slice(-tailBytes) : String(full || '');
+        }
+      } catch {
+        continue;
+      }
+      if (!text) continue;
+      const events = [];
+      for (const line of text.split(/\r?\n/)) {
+        const m = line.match(/[IWEF](\d{2})(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\.(\d+)\s+\d+\s+retry\.go:\d+\]\s+CallWithRetry:\s+attempt\s+(\d+)\s+failed\s+\((.+)\)(?:,\s*retrying in\s+([0-9.]+s))?/);
+        if (!m) continue;
+        let dt = new Date(nowDate.getFullYear(), Number(m[1]) - 1, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]), Math.min(999, Math.floor(Number('0.' + m[6]) * 1000)));
+        if (dt.getTime() > nowMs + 86400000) dt = new Date(nowDate.getFullYear() - 1, dt.getMonth(), dt.getDate(), dt.getHours(), dt.getMinutes(), dt.getSeconds(), dt.getMilliseconds());
+        const atMs = dt.getTime();
+        if (!Number.isFinite(atMs) || atMs < sinceMs - 1000) continue;
+        const classified = classifyErrorReason(m[8]);
+        events.push({
+          at: dt.toISOString(),
+          attempt: Number(m[7]) || classified.attempt || 1,
+          kind: classified.kind || 'api-error',
+          ...(classified.detail ? { detail: classified.detail } : {}),
+          ...(m[9] ? { backoff: m[9] } : {}),
+        });
+      }
+      return events.slice(-16);
+    }
+    return [];
+  }
 }

@@ -37,6 +37,7 @@ const metrics = async (input, { signal = null } = {}) => {
     conversationId:input?.conversationId||null,
     force:input?.force===true,
     preferCached:input?.preferCached===true,
+    forceSession:input?.forceSession===true,
     signal,
   });
   if(input?.sessionOnly===true){
@@ -114,7 +115,7 @@ if (process.env.ANTIGRAVITY_SIDECAR_WEB_PORT) {
   app.page('/i18n.js',i18nModule);
   app.page('/theme.js',themeModule);
   app.api('/theme.css',()=>new Response(themeCss(),{contentType:'text/css'}),'GET');
-  app.api('/api/metrics', data => metrics({ conversationId: data.conversationId || null, force: data.force === true || data.force === '1', preferCached: data.preferCached === true || data.preferCached === '1', sessionOnly: data.sessionOnly === true || data.sessionOnly === '1' }), 'GET');
+  app.api('/api/metrics', data => metrics({ conversationId: data.conversationId || null, force: data.force === true || data.force === '1', preferCached: data.preferCached === true || data.preferCached === '1', sessionOnly: data.sessionOnly === true || data.sessionOnly === '1', forceSession: data.forceSession === true || data.forceSession === '1' }), 'GET');
   app.api('/api/integration', () => ({ ...integration.health, keepAlive: keepAlive.snapshot() }), 'GET');
   app.api('/api/preferences',()=>preferences.snapshot(),'GET');
   app.api('/api/preferences',async data=>{try{return await preferences.set(data);}catch{return new Response(JSON.stringify({error:'Language preference could not be saved'}),{status:400,contentType:'application/json'});}},'POST');
@@ -197,7 +198,7 @@ if (process.env.ANTIGRAVITY_SIDECAR_WEB_PORT) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (url.pathname === '/api/metrics') {
       if (req.headers.origin && req.headers.origin !== `http://${host}`) { res.writeHead(403); res.end(); return; }
-      try { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(await metrics({ conversationId: url.searchParams.get('conversationId'), force: url.searchParams.get('force') === '1' }))); }
+      try { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(await metrics({ conversationId: url.searchParams.get('conversationId'), force: url.searchParams.get('force') === '1', preferCached: url.searchParams.get('preferCached') === '1', sessionOnly: url.searchParams.get('sessionOnly') === '1', forceSession: url.searchParams.get('forceSession') === '1' }))); }
       catch { res.writeHead(500); res.end('{"error":"数据暂时不可用"}'); }
       return;
     }

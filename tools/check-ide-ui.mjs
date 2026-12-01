@@ -31,6 +31,22 @@ const state=()=>page.evaluate(()=>{
 try{
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.waitForTimeout(1300);
  let narrow=await state();assert.equal(narrow.id,id);assert.equal(narrow.density,'icons');assert.equal(narrow.layout,'ready');assert.equal(narrow.tps,'166.6');assert.equal(narrow.modelTruncated,false);assert.equal(narrow.icons.filter(e=>!e.hidden&&e.width===24).length,3);
+ const ideChartCheck=await page.evaluate(()=>{
+  const root=document.getElementById('ag-pulse-status-bar').shadowRoot;
+  const svg=root.getElementById('tps-chart-svg');
+  const grad=svg?.querySelector('linearGradient');
+  const dot=root.getElementById('dot');
+  return {
+   dotClass:dot?.className,
+   svgChildren:svg?.childElementCount||0,
+   gradNs:grad?.namespaceURI||null,
+   gradTag:grad?.tagName||null,
+  };
+ });
+ assert.equal(ideChartCheck.dotClass,'dot live','IDE TrustedTypes render must not fail into stale connection state');
+ assert.ok(ideChartCheck.svgChildren>=5,'IDE TrustedTypes must render TPS SVG chart elements');
+ assert.equal(ideChartCheck.gradNs,'http://www.w3.org/2000/svg');
+ assert.equal(ideChartCheck.gradTag,'linearGradient');
  for(const card of ['speed','cache','context']){await page.locator(`[data-card=${card}]`).click();await page.waitForTimeout(150);assert.ok(await page.locator(`#${card}-card`).isVisible());await page.keyboard.press('Escape');}
  await page.setViewportSize({width:960,height:800});await page.waitForTimeout(400);let wide=await state();assert.equal(wide.density,'full');assert.equal(wide.layout,'ready');assert.equal(wide.modelTruncated,false);
  await page.setViewportSize({width:430,height:800});await page.waitForTimeout(350);assert.equal((await state()).density,'icons');
