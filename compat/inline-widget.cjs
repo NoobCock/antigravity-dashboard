@@ -2671,7 +2671,8 @@ module.exports = function installAgPulseInlineWidget() {
         [data-ag-pulse-quota-ext="est"] .ag-est-tot{font-size:10px;font-weight:400;color:var(--muted-foreground,rgba(128,128,128,.85));opacity:.62}
         [data-ag-pulse-quota-ext="est"] .ag-est-tok{font-size:10px;line-height:14px;color:var(--muted-foreground,rgba(128,128,128,.85));opacity:.66;white-space:nowrap;flex:none}
         [data-ag-pulse-quota-ext="est"] .ag-est-pending{font-size:10px;font-weight:400;line-height:14px;color:var(--muted-foreground,rgba(128,128,128,.85));opacity:.58;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-        [data-ag-pulse-quota-ext="footer"]{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:9px;padding:10px 8px 6px;border:0;border-top:1px solid var(--border,rgba(128,128,128,.16));border-radius:0 0 7px 7px;background:transparent;color:var(--muted-foreground,inherit);font:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:color 140ms ease}
+        [data-ag-pulse-quota-ext="footer"]{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;width:100%;margin-top:9px;padding:10px 8px 6px;border:0;border-top:1px solid var(--border,rgba(128,128,128,.16));border-radius:0 0 7px 7px;background:transparent;color:var(--muted-foreground,inherit);font:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:color 140ms ease}
+        [data-ag-pulse-usage-popup="1"] [data-testid="model-quota-plan-footer"]{flex-shrink:0}
         [data-ag-pulse-quota-ext="footer"]::before{content:'';position:absolute;inset:4px 0 0;border-radius:7px;background:var(--secondary,rgba(128,128,128,.1));opacity:0;transform:scale(.95);transition:transform 190ms cubic-bezier(.22,1,.36,1),opacity 140ms ease;z-index:-1;pointer-events:none}
         [data-ag-pulse-quota-ext="footer"]:hover{color:var(--foreground,inherit)}
         [data-ag-pulse-quota-ext="footer"]:hover::before{opacity:1;transform:scale(1)}
@@ -2684,15 +2685,20 @@ module.exports = function installAgPulseInlineWidget() {
     }
   }
   const isUsageQuotaRow=g=>/%\s*left/i.test(g?.children?.[1]?.textContent||g?.textContent||'');
+  const isQuotaPlanMenuItem=el=>el.getAttribute('data-testid')==='model-quota-plan-footer'||Boolean(el.closest?.('[data-testid="model-quota-panel"]')&&!el.closest?.('[data-testid="model-selector-panel"],[data-testid="model-selector-view-usage"]'));
+  const isDisallowedUsageHostMenu=menu=>Boolean(
+    menu.querySelector('[role="menuitemradio"],[data-testid="model-selector-panel"],[data-testid="model-selector-view-usage"],[data-testid="model-selector-trigger"]')
+    ||[...menu.querySelectorAll('[role="menuitem"]')].some(el=>!isQuotaPlanMenuItem(el))
+  );
   function findNativeUsagePopup(){
     if(surface)return null;
     const menus=document.querySelectorAll('[data-base-ui-portal] [role="menu"]');
     if(!menus.length&&!nativeUsageInjected)return null;
-    // Defensive cleanup: never allow quota extensions inside any menu with menuitems.
+    // Defensive cleanup: never allow quota extensions inside model menus.
     if(nativeUsageInjected){
       for(const stray of document.querySelectorAll('[data-ag-pulse-quota-ext]')){
         const hostMenu=stray.closest('[role="menu"]');
-        if(hostMenu&&hostMenu.querySelector('[role="menuitem"],[role="menuitemradio"]'))stray.remove();
+        if(hostMenu&&isDisallowedUsageHostMenu(hostMenu))stray.remove();
       }
     }
     for(const popup of menus){
@@ -2700,14 +2706,14 @@ module.exports = function installAgPulseInlineWidget() {
       const r=popup.getBoundingClientRect();
       const w=popup.offsetWidth||r.width,h=popup.offsetHeight||r.height;
       if(w<160||w>560||h<40||h>680)continue;
-      // The Model menu has [role="menuitem"] / [role="menuitemradio"]; the Usage popup has ZERO.
-      if(popup.querySelector('[role="menuitem"],[role="menuitemradio"],[data-testid="model-selector-trigger"]'))continue;
+      // 2.37.0 renders an upgrade plan footer (role="menuitem") inside low-quota Usage popups.
+      if(isDisallowedUsageHostMenu(popup))continue;
       const txt=(popup.textContent||'').trim();
       if(!txt||txt.length>1800||/\bView Usage\b/i.test(txt))continue;
       const rows=[...popup.querySelectorAll('div.grid')].filter(isUsageQuotaRow);
       const hasSignal=rows.length>0||Boolean(popup.querySelector('[data-testid="model-quota-refreshing"]'))||/No quota information available/i.test(txt);
       if(!hasSignal)continue;
-      const inner=popup.querySelector('div.flex.flex-col.min-h-0.select-none')||[...popup.children].find(c=>c.classList?.contains('flex-col'))||popup;
+      const inner=popup.querySelector('[data-testid="model-quota-panel"],div.flex.flex-col.min-h-0.select-none')||[...popup.children].find(c=>c.classList?.contains('flex-col'))||popup;
       return {popup,inner};
     }
     return null;

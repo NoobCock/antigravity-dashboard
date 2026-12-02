@@ -654,6 +654,64 @@ try{
     await page.clock.runFor(200);
     await host(page).locator('#live-anchor-pill:not([hidden])').waitFor();
   });
+  await check('native 2.37.0 Usage popup still injects quota bars and estimates when plan upgrade footer menuitem is present',async page=>{
+    await page.evaluate(()=>{
+      const portal=document.createElement('div');
+      portal.setAttribute('data-base-ui-portal','');
+      portal.innerHTML=`
+        <div role="menu" id="model-menu" style="position:fixed;left:40px;top:40px;width:280px;height:220px;">
+          <div data-testid="model-selector-panel" class="flex flex-col min-h-0">
+            <div data-testid="model-selector-header">Model</div>
+            <div role="menuitem">Gemini 4 Hydrogen</div>
+            <div role="menuitem" data-testid="model-selector-view-usage">View Usage</div>
+            <div role="menuitem" data-testid="model-selector-plan-footer">Google AI Ultra Upgrade</div>
+          </div>
+        </div>
+        <div role="menu" id="usage-menu" style="position:fixed;left:340px;top:40px;width:320px;height:300px;">
+          <div data-testid="model-quota-panel" class="flex flex-col min-h-0 select-none">
+            <div><span>Usage</span><span></span></div>
+            <div class="flex flex-col gap-1 min-h-0 overflow-y-auto custom-scrollbar">
+              <div role="group">
+                <div role="presentation">Gemini Models</div>
+                <div class="grid"><span>Weekly limit</span><span><span>63% left</span><div></div></span><span class="col-span-2">Resets in 6d 10h</span></div>
+                <div class="grid"><span>5h limit</span><span><span>10% left</span><div></div></span><span class="col-span-2">Resets in 1h 8m</span></div>
+              </div>
+              <div role="group">
+                <div role="presentation">Claude and GPT models</div>
+                <div class="grid"><span>Weekly limit</span><span><span>50% left</span><div></div></span><span class="col-span-2">Resets in 1d 2h</span></div>
+                <div class="grid"><span>5h limit</span><span><span>100% left</span><div></div></span></div>
+              </div>
+            </div>
+            <div role="separator"></div>
+            <div role="menuitem" data-testid="model-quota-plan-footer">Google AI Ultra Upgrade for highest rate limits Upgrade</div>
+          </div>
+        </div>
+      `;
+      document.body.append(portal);
+    });
+    await page.locator('#usage-menu[data-ag-pulse-usage-popup="1"]').waitFor();
+    assert.equal(await page.locator('#model-menu[data-ag-pulse-usage-popup="1"]').count(),0,'Model selector menu must never be enhanced');
+    assert.equal(await page.locator('#model-menu [data-ag-pulse-quota-ext]').count(),0,'Model selector menu must never receive quota extensions');
+    assert.equal(await page.locator('#usage-menu [data-ag-pulse-quota-ext="bar"]').count(),4,'All 4 quota rows including low 10% left must get progress bars');
+    assert.equal(await page.locator('#usage-menu [data-ag-pulse-quota-ext="est"]').count(),4,'All 4 quota rows must get estimate badges');
+    // Subsequent polling cycle must keep Usage popup extensions intact despite upgrade footer menuitem
+    await page.waitForTimeout(1200);
+    assert.equal(await page.locator('#usage-menu [data-ag-pulse-quota-ext="bar"]').count(),4);
+    assert.equal(await page.locator('#usage-menu [data-ag-pulse-quota-ext="est"]').count(),4);
+  },{
+    realTimers:true,
+    initialMetrics:{
+      connection:'live',
+      groups:[],
+      quotaEstimate:{
+        groups:[
+          {id:'gemini',name:'Gemini',windows:{'5h':{available:true,remaining:0.10,calibrated:true,remainingQuotaUsd:1.2,totalQuotaUsd:12,estimatedRemainingTokens:850000,estimatedTotalTokens:8500000},weekly:{available:true,remaining:0.63,calibrated:true,remainingQuotaUsd:18,totalQuotaUsd:28.5,estimatedRemainingTokens:12000000,estimatedTotalTokens:19000000}}},
+          {id:'3p',name:'Claude / GPT',windows:{'5h':{available:true,remaining:1,calibrated:true,remainingQuotaUsd:12,totalQuotaUsd:12,estimatedRemainingTokens:4000000,estimatedTotalTokens:4000000},weekly:{available:true,remaining:0.50,calibrated:true,remainingQuotaUsd:14,totalQuotaUsd:28,estimatedRemainingTokens:5000000,estimatedTotalTokens:10000000}}},
+        ],
+      },
+      speed:{conversationId:conversation,counts:{},cache:null,context:null},
+    },
+  });
   await check('detachment with native browser timers has no popover exception',async page=>{
     // Same reproducer that failed on PR c8a26a4, without a mocked clock.
     await chip(page,'speed').hover();await page.evaluate(()=>document.querySelector('.rounded-composer').remove());
