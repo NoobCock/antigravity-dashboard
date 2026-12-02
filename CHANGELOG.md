@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.1 — 2026-12-02
+
+- Fix native `Usage` popup detection and quota-bar/estimate injection on Antigravity 2.37.0 when low remaining quota (<= 20%) renders the `[data-testid="model-quota-plan-footer"]` upgrade banner (`role="menuitem"`), while continuing to exclude Model selector menus.
+
 ## 0.12.0 — 2026-12-02
 
 - Add a floating live progress anchor pill beside arbitrary CSS-shimmer host activity labels that hides cleanly under native popups/menus and opens a dedicated Live work details inspector card (`#live-work-card`) showing turn elapsed time, live state, request/tool counters, failure diagnostics, and auto-scrolling step trace.
