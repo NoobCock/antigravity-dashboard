@@ -40,7 +40,8 @@ node --expose-gc tools/check-trajectory-resources.mjs 40 1024
 node --expose-gc tools/check-trajectory-resources.mjs 640 1024
 node --expose-gc tools/check-trajectory-resources.mjs 0 8192
 node --expose-gc tools/check-trajectory-resources.mjs 0 16384
-node --expose-gc tools/check-trajectory-resources.mjs 0 32768 --expect-budget-rejection
+node --expose-gc tools/check-trajectory-resources.mjs 0 32768
+node --expose-gc tools/check-trajectory-resources.mjs 0 81920 --expect-budget-rejection
 ```
 
 Signed-in Windows App verification compared every metric and usage record with a full reference fetch: identical across 27 requests. The full response was 2,814,686 bytes; cold direct reads totaled about 1.90 MB including the summary, and only about 33 KB of projected JSON remained. Repeated immediate idle collection made no additional RPC. This is one real conversation, not the reporting user's original long conversation. Signed-in Linux/macOS acceptance remains outstanding.

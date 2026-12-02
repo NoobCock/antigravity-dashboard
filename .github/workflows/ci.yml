@@ -22,7 +22,7 @@ jobs:
       - name: Stream a synthetic corpus above the former 512 MiB cap
         run: node --expose-gc tools/check-trajectory-resources.mjs 640 1024
       - name: Reject over-budget projected statistics without partial cache
-        run: node --expose-gc tools/check-trajectory-resources.mjs 0 32768 --expect-budget-rejection
+        run: node --expose-gc tools/check-trajectory-resources.mjs 0 81920 --expect-budget-rejection
       - run: node --test --test-force-exit ide/tests/*.test.mjs
       - run: python -m unittest discover -s tests -v
       - name: Install Chromium for shared UI regressions

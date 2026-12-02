@@ -7,7 +7,7 @@ import {trajectoryMetrics} from '../sidecars/panel/metrics.mjs';
 const corpusMiB=Number(process.argv[2]),n=Number(process.argv[3]),id='11111111-1111-1111-1111-111111111111';
 const expectBudgetRejection=process.argv[4]==='--expect-budget-rejection';
 assert.ok(process.argv.length<=5&&(!process.argv[4]||expectBudgetRejection),'Unknown option');
-assert.ok(Number.isInteger(corpusMiB)&&corpusMiB>=0&&corpusMiB<=2048&&Number.isInteger(n)&&n>0&&n<=65536,'Usage: node --expose-gc tools/check-trajectory-resources.mjs <corpus MiB 0..2048> <requests 1..65536>');
+assert.ok(Number.isInteger(corpusMiB)&&corpusMiB>=0&&corpusMiB<=2048&&Number.isInteger(n)&&n>0&&n<=131072,'Usage: node --expose-gc tools/check-trajectory-resources.mjs <corpus MiB 0..2048> <requests 1..131072>');
 const summary={stepCount:n+1,lastModifiedTime:'2026-10-13T01:00:00Z',status:'CASCADE_RUN_STATUS_IDLE'},calls=[],telemetry=[];
 const step=i=>i===0?{type:'USER_INPUT'}:{type:'PLANNER_RESPONSE',plannerResponse:{response:'Fixture answer'}};
 const gen=i=>({stepIndices:[i+1],chatModel:{modelDisplayName:'Fixture model',streamingDuration:'2s',timeToFirstToken:'1s',usage:{responseId:'fixture-'+i,inputTokens:100,cacheReadTokens:300,cacheWriteTokens:0,outputTokens:200,responseOutputTokens:200,apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},chatStartMetadata:{createdAt:'2026-10-13T01:00:00Z',contextWindowMetadata:{estimatedTokensUsed:400,maxContextTokens:10000}}}});
