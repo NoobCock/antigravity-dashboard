@@ -206,3 +206,30 @@ test('per-project extraction, proto decoding, metadata backfill, and date-scoped
  assert.equal(unassigned.unassigned,true);
  assert.equal(unassigned.total,20);
 });
+
+test('UsageLedger isolates conversations already owned by sibling accounts while attributing new cross-account turns accurately',async t=>{
+ const ledger=await fixture(t);
+ const accountB=createHash('sha256').update('account-b').digest('hex');
+ const mod1='2026-10-11T06:00:00Z';
+ const mod2='2026-10-11T07:00:00Z';
+ const step1={chatModel:{modelDisplayName:'Gemini 4 Carbon',chatStartMetadata:{createdAt:'2026-10-11T05:59:00Z'},usage:{responseId:'turn-a1',inputTokens:'1000',cacheReadTokens:'0',cacheWriteTokens:'0',outputTokens:'200'}}};
+ const step2={chatModel:{modelDisplayName:'Gemini 4 Carbon',chatStartMetadata:{createdAt:'2026-10-11T06:59:00Z'},usage:{responseId:'turn-b2',inputTokens:'500',cacheReadTokens:'0',cacheWriteTokens:'0',outputTokens:'100'}}};
+
+ // Account A runs turn-a1
+ await ledger.ingest(account,id,{trajectory:{generatorMetadata:[step1],steps:[]}},null,mod1);
+ // User switches to Account B; DesktopUsage sync scans local conversation id -> must NOT copy turn-a1 into Account B
+ await ledger.ingest(accountB,id,{trajectory:{generatorMetadata:[step1],steps:[]}},null,mod1);
+ assert.equal(await ledger.hasSynced(accountB,id,mod1),true);
+ const sumBEmpty=await ledger.summary(accountB,Date.parse('2026-10-11T08:00:00Z'));
+ assert.equal(sumBEmpty.totalTokens,0);
+ assert.equal(sumBEmpty.requests,0);
+
+ // Account B continues the SAME conversation with turn-b2 -> Account B gets ONLY turn-b2 (600 tok), Account A keeps turn-a1 (1200 tok)
+ await ledger.ingest(accountB,id,{trajectory:{generatorMetadata:[step1,step2],steps:[]}},null,mod2);
+ const sumA=await ledger.summary(account,Date.parse('2026-10-11T08:00:00Z'));
+ const sumB=await ledger.summary(accountB,Date.parse('2026-10-11T08:00:00Z'));
+ assert.equal(sumA.totalTokens,1200);
+ assert.equal(sumA.requests,1);
+ assert.equal(sumB.totalTokens,600);
+ assert.equal(sumB.requests,1);
+});

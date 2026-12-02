@@ -11,18 +11,22 @@ const MAX_FETCH_BYTES = 512 * 1024;
 const DEC_2026 = Date.UTC(2026, 11, 1);
 const JAN_2027 = Date.UTC(2027, 0, 1);
 
+const FUTURE_RATE_PROBE_MS = Date.UTC(2030, 0, 1);
+
 const RULES = [
-  // Gemini 4 family
+  // Gemini 4 family — Neon & Hydrogen burn 0.5x base quota pool per public API dollar
   {
     match: /gemini[\s_-]*4[\s_-]*neon|orchestrator\s*\(\s*neon\s*\)/i,
     family: 'gemini',
     canonical: 'Gemini 4 Neon',
+    quotaWeight: 0.5,
     rate: () => ({ input: 3.0, output: 15.0, cacheRead: 0.15, cacheWrite: 0 }),
   },
   {
     match: /gemini[\s_-]*4[\s_-]*carbon|orchestrator\s*\(\s*carbon\s*\)/i,
     family: 'gemini',
     canonical: 'Gemini 4 Carbon',
+    quotaWeight: 1,
     rate: at => (at < DEC_2026
       ? { input: 2.0, output: 10.0, cacheRead: 0.1, cacheWrite: 0 }
       : { input: 4.0, output: 20.0, cacheRead: 0.2, cacheWrite: 0 }),
@@ -31,6 +35,7 @@ const RULES = [
     match: /gemini[\s_-]*4[\s_-]*argon|orchestrator\s*\(\s*argon\s*\)/i,
     family: 'gemini',
     canonical: 'Gemini 4 Argon',
+    quotaWeight: 1,
     rate: at => (at < DEC_2026
       ? { input: 2.0, output: 10.0, cacheRead: 0.1, cacheWrite: 0 }
       : { input: 4.0, output: 20.0, cacheRead: 0.2, cacheWrite: 0 }),
@@ -39,6 +44,7 @@ const RULES = [
     match: /gemini[\s_-]*4[\s_-]*hydrogen|orchestrator\s*\(\s*hydrogen\s*\)/i,
     family: 'gemini',
     canonical: 'Gemini 4 Hydrogen',
+    quotaWeight: 0.5,
     rate: () => ({ input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 }),
   },
   // Gemini 3.x family
@@ -356,24 +362,39 @@ export function resolveModelPricing(model, atMs = Date.now(), options = null) {
   const text = model.trim();
   const timestamp = Number.isFinite(atMs) ? atMs : Date.now();
 
+  let matchedRule = null;
+  for (const rule of RULES) {
+    if (rule.match.test(text)) {
+      matchedRule = rule;
+      break;
+    }
+  }
+
   let base = null;
   const liveEntry = findLiveEntry(text, liveModels);
   if (liveEntry) {
-    base = evaluateLiveEntry(liveEntry, timestamp);
-  }
-  if (!base) {
-    for (const rule of RULES) {
-      if (rule.match.test(text)) {
-        base = {
-          canonical: rule.canonical,
-          family: rule.family,
-          ...rule.rate(timestamp),
-          exact: true,
-          source: 'builtin',
-        };
-        break;
-      }
+    const ruleAt = matchedRule ? matchedRule.rate(timestamp) : null;
+    const ruleFuture = matchedRule ? matchedRule.rate(FUTURE_RATE_PROBE_MS) : null;
+    // Google removes expired promo tiers from pricing.md.txt once cutover passes;
+    // don't retroactively double last week's ledger like a vac ban wave.
+    const preserveHistoricalTier = Boolean(
+      matchedRule && ruleAt && ruleFuture
+      && !liveEntry.input?.schedule?.length
+      && !liveEntry.output?.schedule?.length
+      && (ruleAt.input !== ruleFuture.input || ruleAt.output !== ruleFuture.output || ruleAt.cacheRead !== ruleFuture.cacheRead),
+    );
+    if (!preserveHistoricalTier) {
+      base = evaluateLiveEntry(liveEntry, timestamp);
     }
+  }
+  if (!base && matchedRule) {
+    base = {
+      canonical: matchedRule.canonical,
+      family: matchedRule.family,
+      ...matchedRule.rate(timestamp),
+      exact: true,
+      source: 'builtin',
+    };
   }
   if (!base) {
     for (const fallback of FALLBACKS) {
@@ -391,6 +412,8 @@ export function resolveModelPricing(model, atMs = Date.now(), options = null) {
   }
 
   const canonical = base?.canonical || text;
+  const weightRule = matchedRule || (base?.canonical ? RULES.find(r => r.canonical === base.canonical) : null);
+  const defaultWeight = weightRule?.quotaWeight ?? 1;
   const overrideRaw = overrides?.[canonical] || overrides?.[text];
   const override = sanitizeOverride(overrideRaw);
   if (override) {
@@ -398,17 +421,19 @@ export function resolveModelPricing(model, atMs = Date.now(), options = null) {
       canonical,
       family: base?.family || (/gemini|orchestrator/i.test(text) ? 'gemini' : '3p'),
       ...override,
+      quotaWeight: 1,
       exact: true,
       source: 'custom',
       hasOverride: true,
-      defaultPricing: base ? { input: base.input, output: base.output, cacheRead: base.cacheRead, cacheWrite: base.cacheWrite, source: base.source } : null,
+      defaultPricing: base ? { input: base.input, output: base.output, cacheRead: base.cacheRead, cacheWrite: base.cacheWrite, quotaWeight: defaultWeight, source: base.source } : null,
     };
   }
   if (!base) return null;
   return {
     ...base,
+    quotaWeight: defaultWeight,
     hasOverride: false,
-    defaultPricing: { input: base.input, output: base.output, cacheRead: base.cacheRead, cacheWrite: base.cacheWrite, source: base.source },
+    defaultPricing: { input: base.input, output: base.output, cacheRead: base.cacheRead, cacheWrite: base.cacheWrite, quotaWeight: defaultWeight, source: base.source },
   };
 }
 

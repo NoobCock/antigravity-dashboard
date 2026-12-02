@@ -1,5 +1,5 @@
 // Shared local usage views. Values and model labels are inserted as text.
-module.exports = function createUsageDashboard({root,language,setMarkup,hostLabel='Antigravity',guideDismissed=false,onDismissGuide,onLanguage,onRefresh,onPricing=null}) {
+module.exports = function createUsageDashboard({root,language,setMarkup,hostLabel='Antigravity',guideDismissed=false,onDismissGuide,onLanguage,onRefresh,onPricing=null,onRecalibrate=null}) {
   const dialog=document.createElement('dialog');dialog.id='usage-dashboard';
   dialog.style.cssText='width:min(1040px,calc(100vw - 40px));max-width:none;height:min(820px,calc(100dvh - 64px));max-height:none;box-sizing:border-box;overflow:hidden;visibility:visible;pointer-events:auto;padding:0;border:1px solid var(--pulse-border);border-radius:18px;background:var(--pulse-background);color:var(--pulse-foreground);box-shadow:0 18px 48px var(--pulse-shadow)';
   const shell=document.createElement('div'),view=shell.attachShadow({mode:'open'});shell.style.cssText='height:100%;overflow:hidden;';dialog.append(shell);
@@ -49,6 +49,8 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     .est-rows{display:grid;gap:6px;padding-top:10px;border-top:1px solid var(--pulse-separator);font-size:11px}.est-row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.est-row span:first-child{color:var(--pulse-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.est-row span:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}.est-row-reset span:first-child{color:var(--pulse-label);font-weight:500}.est-row-reset span:last-child{color:var(--pulse-foreground);font-weight:600}.est-row-muted span:last-child{color:var(--pulse-muted);font-weight:400}
     .est-sim{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:11px 14px;margin-bottom:16px;border:1px solid var(--pulse-border);border-radius:10px;background:var(--pulse-background);user-select:none;-webkit-user-select:none}.est-sim-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.est-slider-wrap{display:flex;align-items:center;gap:8px;font-size:11px;flex:none;user-select:none;-webkit-user-select:none}.est-slider{width:118px;margin:0;accent-color:var(--pulse-accent);cursor:pointer;touch-action:none}#est-cache-value{display:inline-block;min-width:34px;text-align:right;font-variant-numeric:tabular-nums}.page.dragging-slider{user-select:none;-webkit-user-select:none}
     .est-basis{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;min-height:46px;padding:8px 14px;margin-bottom:14px;border:1px solid var(--pulse-border);border-radius:10px;background:var(--pulse-background);user-select:none;-webkit-user-select:none}.est-basis-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}.est-model-select{height:28px;min-width:158px;max-width:230px;padding:0 8px;border:1px solid var(--pulse-border);border-radius:7px;background:var(--pulse-control);color:var(--pulse-foreground);color-scheme:var(--pulse-scheme);font-size:11px}.est-model-select[hidden]{display:none}.est-mix-hint{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;max-width:280px}.est-mix-hint[hidden]{display:none}
+    .est-recal-btn{height:28px;padding:0 10px;border:1px solid var(--pulse-border);border-radius:7px;background:var(--pulse-control);color:var(--pulse-foreground);font-size:11px;white-space:nowrap}.est-recal-btn:hover:not([disabled]){background:var(--pulse-hover)}.est-recal-btn[aria-expanded=true]{border-color:var(--pulse-accent);color:var(--pulse-accent)}.est-recal-btn[hidden]{display:none}
+    .est-recal-confirm{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:0 0 14px;padding:11px 14px;border:1px solid var(--pulse-accent);border-radius:10px;background:var(--pulse-control);font-size:11.5px;line-height:1.5}.est-recal-confirm[hidden]{display:none}.est-recal-copy{flex:1 1 280px;min-width:0;color:var(--pulse-foreground)}.est-recal-actions{display:flex;align-items:center;gap:8px;flex:none}.est-recal-actions button{height:28px;padding:0 12px;border-radius:7px;font-size:11px;background:var(--pulse-background)}.est-recal-actions button:hover:not([disabled]){background:var(--pulse-hover)}.est-recal-actions button.primary{background:var(--pulse-accent);border-color:var(--pulse-accent);color:#fff}.est-recal-actions button.primary:hover:not([disabled]){filter:brightness(1.06)}
     .est-pricing-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:0 0 12px;font-size:11px;color:var(--pulse-muted)}.est-pricing-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.est-pricing-actions button{padding:4px 10px;border:1px solid var(--pulse-border);border-radius:7px;background:var(--pulse-control);color:var(--pulse-foreground);font-size:11px}.est-pricing-actions button:hover:not([disabled]){background:var(--pulse-hover)}.est-pricing-msg{font-size:11px}.est-pricing-msg.err{color:var(--pulse-warning)}
     .est-price-editor{margin:0 0 14px;padding:12px 14px;border:1px solid var(--pulse-accent);border-radius:10px;background:var(--pulse-control);display:grid;gap:10px}.est-price-editor[hidden]{display:none}.est-editor-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;font-weight:600}.est-editor-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.est-editor-field{display:grid;gap:4px;font-size:10px;color:var(--pulse-muted)}.est-editor-field input{height:28px;padding:0 8px;border:1px solid var(--pulse-border);border-radius:6px;background:var(--pulse-background);color:var(--pulse-foreground);font:inherit;font-size:11px;font-variant-numeric:tabular-nums}.est-editor-field input:focus-visible{outline:2px solid var(--pulse-accent);outline-offset:2px}.est-editor-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}.est-editor-actions button{padding:5px 12px;border-radius:7px;font-size:11px;background:var(--pulse-background)}.est-editor-actions button.primary{background:var(--pulse-accent);border-color:var(--pulse-accent);color:#fff}
     .est-price-cell{display:inline-flex;align-items:center;justify-content:flex-end;gap:6px}.est-src-tag{display:inline-block;padding:1px 5px;border-radius:4px;font-size:9px;background:var(--pulse-hover);color:var(--pulse-muted)}.est-src-tag.live{color:var(--pulse-success)}.est-src-tag.custom{color:var(--pulse-warning)}.est-edit-btn{border:1px solid var(--pulse-border);border-radius:5px;padding:1px 6px;font-size:10px;color:var(--pulse-muted);background:transparent}.est-edit-btn:hover{background:var(--pulse-hover);color:var(--pulse-foreground)}
@@ -110,6 +112,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
   let value=null,tab='overview',heatMode='day',period='day',projPeriod='all',year=null,anchor=null,selected=null,disabledModels=new Set(),expandedModels=new Set(),expandedProjects=new Set(),lastKey='',busy=false,opener=null;
   let customFrom=null,customTo=null,estGroupId=null,estBasis='mix',estCalMode='window',estSelectedModel=null,simMode='actual',simCachePct=90,estDragging=false,pendingDeferredRender=false;
   let estEditingModel=null,estPricingBusy=false,estPricingMsg='',estPricingErr=false;
+  let estRecalConfirmOpen=false,estRecalBusy=false;
   let disposed=false,refreshMotion=null,refreshDelay=null,finishRefresh=null,accountKey=null,tipTarget=null,tipModel=null;
   let openDialogAnim=null,openPageAnim=null,scrimAnim=null,closeGhostAnim=null,closeGhostFadeAnim=null;
   let tabAnim=null,rangeLabelAnim=null,customBarState=null,selProjWrapState=null,heatAnimTimer=null,chartAnimTimer=null,projAnimTimer=null;
@@ -233,7 +236,48 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     b.addEventListener('click',()=>{estCalMode=id;renderEstimate();});
     estCalSeg.append(b);return {id,button:b};
   });
-  $('est-cal-controls').append(estCalSeg);
+  const estRecalBtn=document.createElement('button');estRecalBtn.type='button';estRecalBtn.id='est-recalibrate-btn';estRecalBtn.className='est-recal-btn';estRecalBtn.hidden=!onRecalibrate;
+  const estRecalConfirmBox=document.createElement('div');estRecalConfirmBox.id='est-recal-confirm';estRecalConfirmBox.className='est-recal-confirm';estRecalConfirmBox.hidden=true;
+  const estRecalCopy=document.createElement('span');estRecalCopy.id='est-recal-copy';estRecalCopy.className='est-recal-copy';
+  const estRecalActions=document.createElement('div');estRecalActions.className='est-recal-actions';
+  const estRecalCancelBtn=document.createElement('button');estRecalCancelBtn.type='button';estRecalCancelBtn.id='est-recal-cancel';
+  const estRecalConfirmBtn=document.createElement('button');estRecalConfirmBtn.type='button';estRecalConfirmBtn.id='est-recal-confirm-btn';estRecalConfirmBtn.className='primary';
+  estRecalActions.append(estRecalCancelBtn,estRecalConfirmBtn);
+  estRecalConfirmBox.append(estRecalCopy,estRecalActions);
+  $('est-cal-controls').append(estCalSeg,estRecalBtn);
+  $('est-basis').after(estRecalConfirmBox);
+  function closeRecalConfirm(){
+    if(!estRecalConfirmOpen&&estRecalConfirmBox.hidden)return;
+    estRecalConfirmOpen=false;estRecalConfirmBox.hidden=true;
+    estRecalBtn.setAttribute('aria-expanded','false');
+  }
+  estRecalBtn.addEventListener('click',()=>{
+    if(!onRecalibrate||estRecalBusy)return;
+    estRecalConfirmOpen=!estRecalConfirmOpen;
+    estRecalConfirmBox.hidden=!estRecalConfirmOpen;
+    estRecalBtn.setAttribute('aria-expanded',String(estRecalConfirmOpen));
+    if(estRecalConfirmOpen)renderEstimate();
+  });
+  estRecalCancelBtn.addEventListener('click',()=>{
+    if(estRecalBusy)return;
+    closeRecalConfirm();
+  });
+  estRecalConfirmBtn.addEventListener('click',async()=>{
+    if(!onRecalibrate||estRecalBusy||disposed)return;
+    estRecalBusy=true;estPricingErr=false;estPricingMsg='';renderEstimate();
+    try{
+      const res=await onRecalibrate();
+      if(res&&res.ok===false)throw new Error(res.error||'Recalibration failed');
+      closeRecalConfirm();
+      estPricingMsg=w('已按当前余额重设校准起点','Baseline reset to current balance');
+      if(onRefresh)await onRefresh();
+    }catch(e){
+      estPricingErr=true;
+      estPricingMsg=e?.message||w('重新校准失败，请重试','Recalibration failed; please retry');
+    }finally{
+      estRecalBusy=false;if(!disposed)renderEstimate();
+    }
+  });
   // Permanent live-pricing & custom-override editor controls (Trusted Types safe)
   const estFetchPricingBtn=document.createElement('button');estFetchPricingBtn.type='button';estFetchPricingBtn.id='est-fetch-pricing';
   const estResetAllBtn=document.createElement('button');estResetAllBtn.type='button';estResetAllBtn.id='est-reset-all-pricing';estResetAllBtn.hidden=true;
@@ -2299,6 +2343,22 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       if(item.button.textContent!==calLabels[item.id])item.button.textContent=calLabels[item.id];
       item.button.setAttribute('aria-pressed',String(estCalMode===item.id));
     }
+    estRecalBtn.hidden=!onRecalibrate;
+    estRecalBtn.disabled=estRecalBusy;
+    estRecalBtn.setAttribute('aria-expanded',String(estRecalConfirmOpen));
+    estRecalBtn.textContent=estRecalBusy?w('校准中…','Recalibrating…'):w('重新校准','Recalibrate');
+    estRecalBtn.title=w('当家庭组成员共享消耗导致本机测算偏低时，按当前剩余额度重设测算起点','Reset baseline to current remaining percentage when shared usage skews local estimate');
+    estRecalConfirmBox.hidden=!onRecalibrate||!estRecalConfirmOpen;
+    if(estRecalConfirmOpen){
+      estRecalCopy.textContent=w(
+        '将当前账号全部额度窗口（Gemini 与 Claude / GPT 的 5h 及周额度）按当前剩余比例重设测算起点，并清除旧校准记录。确认重新校准？',
+        'Reset estimation baselines for all quota windows on this account using current remaining percentages and clear prior history?'
+      );
+      estRecalCancelBtn.textContent=w('取消','Cancel');
+      estRecalConfirmBtn.textContent=estRecalBusy?w('校准中…','Recalibrating…'):w('确认校准','Confirm');
+      estRecalCancelBtn.disabled=estRecalBusy;
+      estRecalConfirmBtn.disabled=estRecalBusy;
+    }
     const modelOptKey=language.language+'|'+group.models.map(m=>m.model+':'+m.active+':'+m.recentTokens).join('|');
     const recentTotalTok=group.models.reduce((s,m)=>s+(m.recentTokens||0),0);
     if(estModelSelect.dataset.key!==modelOptKey){
@@ -2329,11 +2389,28 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         output:priced.reduce((s,m)=>s+m.pricing.output*m.recentTokens,0)/tot,
       };
     })();
+    const groupAvgQuotaPricing=(()=>{
+      const priced=group.models.filter(m=>m.recentTokens>0&&m.pricing);
+      if(!priced.length){
+        if(!activeEntry?.pricing)return null;
+        const aw=activeEntry.quotaWeight??activeEntry.pricing.quotaWeight??1;
+        return {input:activeEntry.pricing.input*aw,cacheRead:activeEntry.pricing.cacheRead*aw,output:activeEntry.pricing.output*aw};
+      }
+      const tot=priced.reduce((s,m)=>s+m.recentTokens,0);
+      return {
+        input:priced.reduce((s,m)=>s+m.pricing.input*(m.quotaWeight??m.pricing.quotaWeight??1)*m.recentTokens,0)/tot,
+        cacheRead:priced.reduce((s,m)=>s+m.pricing.cacheRead*(m.quotaWeight??m.pricing.quotaWeight??1)*m.recentTokens,0)/tot,
+        output:priced.reduce((s,m)=>s+m.pricing.output*(m.quotaWeight??m.pricing.quotaWeight??1)*m.recentTokens,0)/tot,
+      };
+    })();
     const customHit=simCachePct/100;
     const mixHit=simMode==='custom'?customHit:groupHit;
     const mixRate=simMode==='actual'?group.recentBlendedCostPer1M:(groupAvgPricing?simulatedRate(groupAvgPricing,group.recentShares,mixHit):null);
+    const mixQuotaRate=simMode==='actual'?(group.recentQuotaBlendedCostPer1M??group.recentBlendedCostPer1M):(groupAvgQuotaPricing?simulatedRate(groupAvgQuotaPricing,group.recentShares,mixHit):null);
     const singleHit=chosenModel?(simMode==='custom'?customHit:simMode==='group'?groupHit:(chosenModel.cacheHitRate??groupHit)):groupHit;
     const singleRate=chosenModel?(simMode==='actual'?chosenModel.blendedCostPer1M:simulatedRate(chosenModel.pricing,chosenModel.shares,singleHit)):null;
+    const singleWeight=chosenModel?(chosenModel.quotaWeight??chosenModel.pricing?.quotaWeight??1):1;
+    const singleQuotaRate=singleRate?singleRate*singleWeight:null;
     const badgeInfo=(wd,useDelta)=>{
       if(!wd?.available)return [w('不可用','N/A'),''];
       if(wd.disabled)return [wd.blockedByWeekly?w('周已耗尽','Weekly 0%'):w('已暂停','Paused'),'low'];
@@ -2342,7 +2419,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         return [w('增量','Delta'),c==='high'?'high':c==='low'?'low':''];
       }
       if(estCalMode==='delta'&&wd.calibrated)return [w('待增量','Pending Δ'),'low'];
-      if(!wd.calibrated)return [w('待校准','Pending'),'low'];
+      if(!wd.calibrated)return [wd.recalibratedAt?w('已重设起点','Reset'):w('待校准','Pending'),'low'];
       if(wd.calibrationSource==='exhausted')return [w('耗尽','Exhausted'),'low'];
       if(wd.confidence==='low')return [w('低样本','Low'),'low'];
       if(wd.calibrationSource==='prior-window')return [w('上周期','Prior'),''];
@@ -2389,8 +2466,8 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         let estTokens=null,totalTokensEst=null;
         if(estBasis==='single'&&chosenModel){
           if(wd.remaining===0){estTokens=0;}
-          else if(q.remUsd!=null&&singleRate){estTokens=Math.round((q.remUsd/singleRate)*1e6);}
-          if(q.totalUsd!=null&&singleRate){totalTokensEst=Math.round((q.totalUsd/singleRate)*1e6);}
+          else if(q.remUsd!=null&&singleQuotaRate){estTokens=Math.round((q.remUsd/singleQuotaRate)*1e6);}
+          if(q.totalUsd!=null&&singleQuotaRate){totalTokensEst=Math.round((q.totalUsd/singleQuotaRate)*1e6);}
           breakdown=buildBreakdown(estTokens,chosenModel.shares,singleHit,simMode==='actual');
           if(singleRate)setMeta(sub,[chosenModel.model,`$${singleRate.toFixed(3)}/1M`,`${(singleHit*100).toFixed(1)}%`]);
           else sub.textContent=chosenModel.model;
@@ -2398,16 +2475,19 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
           const effectiveRate=simMode==='actual'
             ?(q.useDelta?(wd.delta.blendedCostPer1M??wd.blendedCostPer1M??mixRate):(wd.blendedCostPer1M??mixRate))
             :(mixRate??wd.blendedCostPer1M);
+          const effectiveQuotaRate=simMode==='actual'
+            ?(q.useDelta?(wd.delta.quotaBlendedCostPer1M??wd.quotaBlendedCostPer1M??mixQuotaRate??effectiveRate):(wd.quotaBlendedCostPer1M??mixQuotaRate??effectiveRate))
+            :(mixQuotaRate??wd.quotaBlendedCostPer1M??effectiveRate);
           const effectiveHit=simMode==='actual'
             ?(q.useDelta?(wd.delta.cacheHitRate??wd.cacheHitRate??mixHit):(wd.cacheHitRate??mixHit))
             :mixHit;
           if(wd.remaining===0){estTokens=0;}
           else if(simMode==='actual'&&q.useDelta){estTokens=wd.delta.estimatedRemainingTokens;}
           else if(simMode==='actual'&&!q.useDelta){estTokens=wd.estimatedRemainingTokens;}
-          else if(q.remUsd!=null&&effectiveRate){estTokens=Math.round((q.remUsd/effectiveRate)*1e6);}
-          if(simMode==='actual'&&q.useDelta){totalTokensEst=wd.delta.estimatedTotalTokens??(q.totalUsd!=null&&effectiveRate?Math.round((q.totalUsd/effectiveRate)*1e6):null);}
-          else if(simMode==='actual'&&!q.useDelta){totalTokensEst=wd.estimatedTotalTokens??(q.totalUsd!=null&&effectiveRate?Math.round((q.totalUsd/effectiveRate)*1e6):null);}
-          else if(q.totalUsd!=null&&effectiveRate){totalTokensEst=Math.round((q.totalUsd/effectiveRate)*1e6);}
+          else if(q.remUsd!=null&&effectiveQuotaRate){estTokens=Math.round((q.remUsd/effectiveQuotaRate)*1e6);}
+          if(simMode==='actual'&&q.useDelta){totalTokensEst=wd.delta.estimatedTotalTokens??(q.totalUsd!=null&&effectiveQuotaRate?Math.round((q.totalUsd/effectiveQuotaRate)*1e6):null);}
+          else if(simMode==='actual'&&!q.useDelta){totalTokensEst=wd.estimatedTotalTokens??(q.totalUsd!=null&&effectiveQuotaRate?Math.round((q.totalUsd/effectiveQuotaRate)*1e6):null);}
+          else if(q.totalUsd!=null&&effectiveQuotaRate){totalTokensEst=Math.round((q.totalUsd/effectiveQuotaRate)*1e6);}
           breakdown=simMode==='actual'?(q.useDelta?wd.delta.breakdown:wd.breakdown):buildBreakdown(estTokens,wd.shares||group.recentShares,effectiveHit,false);
           if(effectiveRate)setMeta(sub,[`$${effectiveRate.toFixed(3)}/1M`,w(`${(effectiveHit*100).toFixed(1)}% 缓存`,`${(effectiveHit*100).toFixed(1)}% cache`)]);
           else sub.textContent='';
@@ -2421,7 +2501,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         sub.textContent=wd.blockedByWeekly?w('周额度已耗尽，5h 暂不适用','Weekly exhausted; 5h paused'):w('当前窗口未启用','Window disabled');
       }else{
         primary.textContent='—';
-        sub.textContent=w('暂无窗口消耗','No usage in window');
+        sub.textContent=wd?.recalibratedAt?w('已按当前余额重设起点，产生新消耗后自动换算','Baseline reset; calibrates on new usage'):w('暂无窗口消耗','No usage in window');
       }
       card.append(primary,sub);
 
@@ -2432,12 +2512,15 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       addRow(w('重置时间','Resets'),resetVal,spanRange,'est-row-reset');
       if(q.useDelta){
         addRow(w('起点','Since'),`${fmtStamp(wd.delta.sinceAt)} (+${(wd.delta.deltaFraction*100).toFixed(1)}%)`,spanRange);
+      }else if(wd?.recalibratedAt){
+        const baseRemPct=((1-(wd.baselineUsedFraction??0))*100).toFixed(1)+'%';
+        addRow(w('校准起点','Baseline'),`${fmtStamp(wd.recalibratedAt)} (${baseRemPct})`,spanRange);
       }
       addRow(w('等效额度','API quota'),q.calibrated&&q.totalUsd!=null?`~${fmtUsd(q.remUsd)} / ~${fmtUsd(q.totalUsd)}`:'—','','est-row-muted');
       if(q.useDelta){
-        addRow(w('增量','Delta'),makePair(`~${fmtUsd(wd.delta.deltaCostUsd)}`,`${compact(wd.delta.deltaTokens)} (${full(wd.delta.deltaRequests)})`));
+        addRow(w('增量','Delta'),makePair(`~${fmtUsd(wd.delta.deltaQuotaUsd??wd.delta.deltaCostUsd)}`,`${compact(wd.delta.deltaTokens)} (${full(wd.delta.deltaRequests)})`));
       }else{
-        addRow(w('已消耗','Used'),wd?.windowRequests>0?makePair(`~${fmtUsd(wd.usedCostUsd)}`,`${compact(wd.usedTokens)} (${full(wd.windowRequests)})`):'—');
+        addRow(w('已消耗','Used'),wd?.windowRequests>0?makePair(`~${fmtUsd(wd.usedQuotaUsd??wd.usedCostUsd)}`,`${compact(wd.usedTokens)} (${full(wd.windowRequests)})`):'—');
       }
       addRow(w('输入 / 缓存 / 输出','In / Cache / Out'),breakdown?`~${compact(breakdown.uncached)} / ~${compact(breakdown.cacheRead)} / ~${compact(breakdown.output)}`:'—');
       card.append(rows);
@@ -2502,8 +2585,9 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
       if(m.active)nameCell.append(node('span','est-active-tag',w('当前','Active')));
       const hit=simMode==='custom'?customHit:simMode==='group'?groupHit:(m.cacheHitRate??groupHit);
       const rate=simMode==='actual'?m.blendedCostPer1M:simulatedRate(m.pricing,m.shares,hit);
-      const t5=rem5hUsd===0?0:(rem5hUsd!==null&&rate?Math.round((rem5hUsd/rate)*1e6):null);
-      const tw=remWUsd===0?0:(remWUsd!==null&&rate?Math.round((remWUsd/rate)*1e6):null);
+      const qRate=rate?rate*(m.quotaWeight??m.pricing?.quotaWeight??1):null;
+      const t5=rem5hUsd===0?0:(rem5hUsd!==null&&qRate?Math.round((rem5hUsd/qRate)*1e6):null);
+      const tw=remWUsd===0?0:(remWUsd!==null&&qRate?Math.round((remWUsd/qRate)*1e6):null);
       const priceTd=node('td','');
       const priceWrap=node('span','est-price-cell');
       priceWrap.append(document.createTextNode(`$${m.pricing.input} / $${m.pricing.cacheRead} / $${m.pricing.output}`));
@@ -2752,7 +2836,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
   const resolveOpener=()=>{const t=typeof opener==='function'?opener():opener;return t?.isConnected?t:null;};
   function close(){
     if(!dialog.open)return;
-    endSliderDrag();closePriceEditor();closeYear(false);hideTooltip(true);
+    endSliderDrag();closePriceEditor();closeRecalConfirm();closeYear(false);hideTooltip(true);
     stopChartMorph();stopHeatMorph();stopProjMorph();stopAllHeightAnims();
     stopModalAnimations();
     const canAnimate=hasPopover&&!reducedMotion.matches&&typeof closeGhost.animate==='function'&&closeGhost.isConnected;

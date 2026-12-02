@@ -132,11 +132,40 @@ const validRow=r=>r&&HASH.test(r.id)&&typeof r.model==='string'&&r.model.length<
   (r.at===null||Number.isSafeInteger(r.at)&&r.at>=0)&&keys.every(k=>r[k]===null||Number.isSafeInteger(r[k])&&r[k]>=0);
 export class UsageLedger{
   constructor(directory=join(platformPaths().data,'usage-v1'),{timeZone='Asia/Shanghai',source='desktop-local'}={}){this.directory=directory;this.timeZone=timeZone;this.source=source;}
-  queue=Promise.resolve();revision=0;cache=null;recordsCache=null;fileCache=new Map();ingestMarks=new Map();projectMarks=new Map();
+  queue=Promise.resolve();revision=0;cache=null;recordsCache=null;fileCache=new Map();ingestMarks=new Map();projectMarks=new Map();foreignSyncMarks=new Map();scopeDirsCache={at:0,list:[]};
   file(scope,id){if(!HASH.test(scope)||!GUID.test(id))throw Error('Invalid usage scope');return join(this.directory,scope,hash(id.toLowerCase())+'.json');}
+  async siblingScopes(scope){
+    const now=Date.now();
+    if(now-this.scopeDirsCache.at>5000){
+      let dirs=[];try{dirs=(await readdir(this.directory)).filter(d=>HASH.test(d));}catch{}
+      this.scopeDirsCache={at:now,list:dirs};
+    }
+    return this.scopeDirsCache.list.filter(d=>d!==scope);
+  }
+  async otherOwnedRowIds(scope,convFileName){
+    const others=await this.siblingScopes(scope),owned=new Set();
+    for(const other of others){
+      const full=join(this.directory,other,convFileName);
+      try{
+        const info=await stat(full),cached=this.fileCache.get(full);
+        if(cached&&cached.mtimeMs===info.mtimeMs&&cached.ctimeMs===info.ctimeMs&&cached.size===info.size){
+          for(const r of cached.records)owned.add(r.id);
+          continue;
+        }
+        if(info.size>16*1024*1024)continue;
+        const parsed=JSON.parse(await readFile(full,'utf8'));
+        if(parsed?.schema===1&&parsed.account===other&&Array.isArray(parsed.records)){
+          for(const r of parsed.records)if(r?.id)owned.add(r.id);
+        }
+      }catch{}
+    }
+    return owned;
+  }
   async hasSynced(scope,id,modifiedAt){
     if(!scope||!HASH.test(scope)||!GUID.test(id))return false;
     const modMs=stamp(modifiedAt);if(modMs===null)return false;
+    const fMark=this.foreignSyncMarks.get(`${scope}:${id.toLowerCase()}`);
+    if(fMark!==undefined&&fMark>=modMs)return true;
     try{
       const file=this.file(scope,id),info=await stat(file);
       return info.size>2&&info.mtimeMs>=modMs;
@@ -161,9 +190,9 @@ export class UsageLedger{
       this.revision++;this.cache=null;this.recordsCache=null;
     });this.queue=pending;return pending;
   }
-  ingest(scope,id,raw,project=null){
+  ingest(scope,id,raw,project=null,modifiedAt=null){
     if(!scope)return Promise.resolve();
-    const rows=usageRecords(raw,id),file=this.file(scope,id),normProj=normalizeProject(project);
+    const rows=usageRecords(raw,id),convFileName=hash(id.toLowerCase())+'.json',file=this.file(scope,id),normProj=normalizeProject(project);
     const markKey=`${scope}:${id.toLowerCase()}`;
     let totalSum=0,atSum=0,undated=0,partialCount=0;
     for(const r of rows){totalSum+=sum(r);if(r.at===null)undated++;else atSum+=r.at;if(r.partial)partialCount++;}
@@ -171,20 +200,38 @@ export class UsageLedger{
     const mark=`${rows.length}:${rows[0]?.id||''}:${rows.at(-1)?.id||''}:${totalSum}:${atSum}:${undated}:${partialCount}`;
     const prevMark=this.ingestMarks.get(markKey);
     if(prevMark&&prevMark.mark===mark&&(!projSig||prevMark.projSig===projSig))return Promise.resolve();
+    const modMs=stamp(modifiedAt);
     const pending=this.queue.catch(()=>{}).then(async()=>{
       let previous;try{previous=JSON.parse(await readFile(file,'utf8'));}catch(e){if(e.code!=='ENOENT')throw Error('Usage ledger cannot be read');}
       if(previous&&(previous.schema!==1||previous.account!==scope||!Array.isArray(previous.records)||!previous.records.every(validRow)||!validProject(previous.project)))throw Error('Invalid usage ledger');
+      // GetAllCascadeTrajectories dumps every local chat regardless of which account paid for it;
+      // filter rows already claimed by sibling scopes so switching accounts doesn't dupe loot.
+      const otherOwned=await this.otherOwnedRowIds(scope,convFileName);
       const merged=new Map((previous?.records||[]).map(r=>[r.id,r]));
-      for(const row of rows){const old=merged.get(row.id),record={...row,at:row.at??old?.at??null,timeBasis:row.at===null&&old?.at!==null&&old?.at!==undefined?old.timeBasis:row.timeBasis};for(const key of keys)record[key]=row[key]??old?.[key]??null;merged.set(row.id,record);}
+      for(const row of rows){
+        const old=merged.get(row.id);
+        if(!old&&otherOwned.has(row.id))continue;
+        const record={...row,at:row.at??old?.at??null,timeBasis:row.at===null&&old?.at!==null&&old?.at!==undefined?old.timeBasis:row.timeBasis};
+        for(const key of keys)record[key]=row[key]??old?.[key]??null;
+        merged.set(row.id,record);
+      }
       const records=[...merged.values()].sort((a,b)=>a.id.localeCompare(b.id));
       const mergedProject=normProj??normalizeProject(previous?.project)??null;
       const mergedProjSig=mergedProject?`${mergedProject.key}:${mergedProject.name}:${mergedProject.parent||''}`:'';
+      if(!previous&&records.length===0){
+        this.ingestMarks.set(markKey,{mark,projSig:mergedProjSig});
+        if(modMs!==null)this.foreignSyncMarks.set(markKey,modMs);
+        return;
+      }
+      this.foreignSyncMarks.delete(markKey);
       if(previous&&sameRecords(previous.records,records)&&sameProject(previous.project,mergedProject)){
         this.ingestMarks.set(markKey,{mark,projSig:mergedProjSig});
         if(mergedProjSig)this.projectMarks.set(markKey,mergedProjSig);
         return;
       }
-      await mkdir(join(this.directory,scope),{recursive:true});const temp=file+'.'+randomUUID()+'.tmp';
+      await mkdir(join(this.directory,scope),{recursive:true});
+      if(!this.scopeDirsCache.list.includes(scope))this.scopeDirsCache.list.push(scope);
+      const temp=file+'.'+randomUUID()+'.tmp';
       const payload=mergedProject?{schema:1,account:scope,project:mergedProject,records}:{schema:1,account:scope,records};
       try{await writeFile(temp,JSON.stringify(payload),{mode:0o600});await rename(temp,file);}
       catch(e){await unlink(temp).catch(()=>{});throw e;}
@@ -330,7 +377,7 @@ export function weekStart(date){const d=new Date(date+'T00:00:00Z');d.setUTCDate
 export class DesktopUsage{
   constructor(store,ledger=new UsageLedger()){this.store=store;this.ledger=ledger;this.fingerprints=new Map();}
   syncing=false;lastSync=0;status='waiting';missingConversations=0;scope=null;
-  async ingest(scope,id,raw,project=null){await this.ledger.ingest(scope,id,raw,project??this.store.projectForConversation?.(id)??null);}
+  async ingest(scope,id,raw,project=null,modifiedAt=null){await this.ledger.ingest(scope,id,raw,project??this.store.projectForConversation?.(id)??null,modifiedAt);}
   sync(){
     if(!this.store.identity)return Promise.resolve();
     if(this.pending)return this.pending;
@@ -352,7 +399,7 @@ export class DesktopUsage{
           this.fingerprints.set(key,mark);
           continue;
         }
-        try{const raw=await this.store.client.trajectory(c.id,{summary:{stepCount:c.stepCount,lastModifiedTime:c.modifiedAt,status:c.status,lastUserInputStepIndex:c.lastUserInputStepIndex}});if(!current())return;await this.ingest(scope,c.id,raw,c.project||null);this.fingerprints.set(key,mark);}
+        try{const raw=await this.store.client.trajectory(c.id,{summary:{stepCount:c.stepCount,lastModifiedTime:c.modifiedAt,status:c.status,lastUserInputStepIndex:c.lastUserInputStepIndex}});if(!current())return;await this.ingest(scope,c.id,raw,c.project||null,c.modifiedAt);this.fingerprints.set(key,mark);}
         catch{missing++;}
       }
       if(current()){this.missingConversations=missing;this.status=missing?'partial':'ready';this.lastSync=Date.now();}

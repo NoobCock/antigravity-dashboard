@@ -127,17 +127,19 @@ test('QuotaEstimator calibrates equivalent API quota and reverse-projects remain
   assert.equal(w5.calibrationSource, 'current-window');
   assert.equal(w5.confidence, 'high');
   assert.equal(w5.usedCostUsd, 6);
-  assert.equal(w5.totalQuotaUsd, 60);
-  assert.equal(w5.remainingQuotaUsd, 54);
+  assert.equal(w5.usedQuotaUsd, 3);
+  assert.equal(w5.totalQuotaUsd, 30);
+  assert.equal(w5.remainingQuotaUsd, 27);
   assert.ok(w5.estimatedRemainingTokens > 0);
-  // Active model Neon: 11.1M total tokens cost $6.00 => blended = $0.54054/1M => $54 / 0.54054 * 1M = 99.9M tokens
+  // Active model Neon: 11.1M total tokens cost $6.00 API ($3.00 base quota) => $27 / (0.54054 * 0.5) * 1M = 99.9M tokens
   assert.ok(Math.abs(w5.activeModelRemainingTokens - 99_900_000) < 200_000);
 
   const ww = g.windows.weekly;
   assert.equal(ww.calibrated, true);
   assert.equal(ww.usedCostUsd, 50);
-  assert.equal(ww.totalQuotaUsd, 200);
-  assert.equal(ww.remainingQuotaUsd, 150);
+  assert.equal(ww.usedQuotaUsd, 47);
+  assert.equal(ww.totalQuotaUsd, 188);
+  assert.equal(ww.remainingQuotaUsd, 141);
   assert.ok(ww.estimatedRemainingTokens > 0);
 
   // Per-model table includes active Neon first, plus Argon, Hydrogen, Flash
@@ -168,8 +170,8 @@ test('QuotaEstimator calibrates equivalent API quota and reverse-projects remain
   const reset5hEst = afterReset.groups[0].windows['5h'];
   assert.equal(reset5hEst.calibrated, true);
   assert.equal(reset5hEst.calibrationSource, 'prior-window');
-  assert.equal(reset5hEst.totalQuotaUsd, 60);
-  assert.equal(reset5hEst.remainingQuotaUsd, 60);
+  assert.equal(reset5hEst.totalQuotaUsd, 30);
+  assert.equal(reset5hEst.remainingQuotaUsd, 30);
   assert.ok(reset5hEst.estimatedRemainingTokens > 0);
 
   // Exhausted weekly window reports 0 remaining tokens honestly
@@ -356,14 +358,15 @@ test('QuotaEstimator exposes windowStartAt and computes checkpoint-based increme
   ];
   const second = await estimator.estimate({ scope: acct, groups: groupBase(0.7), records: newRecords, now: t2 });
   const w2 = second.groups[0].windows.weekly;
-  // Full window: ($20 + $30) / 0.30 = $166.67
-  assert.equal(w2.totalQuotaUsd, 166.67);
-  // Delta: $30 / 0.10 = $300.00, remaining = $210.00
+  // Full window: ($20 Argon + $15 quota-weighted Neon) / 0.30 = $116.67
+  assert.equal(w2.totalQuotaUsd, 116.67);
+  // Delta: $15 quota-weighted ($30 raw API) / 0.10 = $150.00, remaining = $105.00
   assert.equal(w2.delta.available, true);
   assert.equal(w2.delta.confidence, 'high');
   assert.equal(w2.delta.deltaCostUsd, 30);
-  assert.equal(w2.delta.totalQuotaUsd, 300);
-  assert.equal(w2.delta.remainingQuotaUsd, 210);
+  assert.equal(w2.delta.deltaQuotaUsd, 15);
+  assert.equal(w2.delta.totalQuotaUsd, 150);
+  assert.equal(w2.delta.remainingQuotaUsd, 105);
   assert.equal(w2.delta.sinceAt, new Date(t1).toISOString());
 
   // Custom pricing override immediately re-values BOTH full-window AND delta!
@@ -497,5 +500,179 @@ test('QuotaEstimator preserves disabled 5h window metadata when weekly quota is 
   assert.equal(w5.estimatedRemainingTokens, 0);
   assert.equal(res.groups[0].windows.weekly.remaining, 0);
   assert.equal(res.groups[0].windows.weekly.estimatedRemainingTokens, 0);
+  await estimator.writeQueue;
+});
+
+test('multi-model Ultra 5x switches between Hydrogen/Neon and Carbon keep baseline USD pool stable at ~$200 and preserve pre-Dec-2026 schedule', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ag-quota-multimodel-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const estimator = new QuotaEstimator(dir);
+  const acct = scope('ultra5x@example.test');
+  const tPhase1 = Date.UTC(2026, 11, 1, 17, 0, 0);
+  const tPhase2 = Date.UTC(2026, 11, 2, 2, 0, 0);
+  const resetWeekly = Date.UTC(2026, 11, 7, 0, 0, 0);
+  const reset5h = Date.UTC(2026, 11, 2, 4, 0, 0);
+
+  // Live Google pricing after Dec 1 drops "through Nov 30, 2026" schedule; pre-Dec records must still keep $2/$10/$0.10
+  const postDecLive = {
+    liveModels: {
+      'Gemini 4 Carbon': {
+        id: 'gemini-4-carbon',
+        canonical: 'Gemini 4 Carbon',
+        input: { price: 4.0, schedule: null },
+        output: { price: 20.0, schedule: null },
+        cacheRead: { price: 0.2, schedule: null },
+        cacheWrite: { price: 0, schedule: null },
+      },
+    },
+  };
+  assert.equal(resolveModelPricing('Gemini 4 Carbon (Medium)', Date.UTC(2026, 10, 28), postDecLive).input, 2.0);
+  assert.equal(resolveModelPricing('Gemini 4 Carbon (Medium)', Date.UTC(2026, 11, 2), postDecLive).input, 4.0);
+
+  // Phase 1: Hydrogen ($20 API => $10 base) + Neon ($20 API => $10 base) = $40 API / $20 base consumes 10% weekly
+  const phase1Recs = [
+    { id: 'h1', at: tPhase1 - 7200e3, model: 'Gemini 4 Hydrogen (XHigh)', uncached: 5_000_000, cacheRead: 100_000_000, cacheWrite: 0, output: 666_667 }, // 7.5 + 7.5 + 5.0 = $20 API ($10 base)
+    { id: 'n1', at: tPhase1 - 3600e3, model: 'Gemini 4 Neon (High)', uncached: 2_500_000, cacheRead: 50_000_000, cacheWrite: 0, output: 333_333 }, // 7.5 + 7.5 + 5.0 = $20 API ($10 base)
+  ];
+  const makeGroups = remWeekly => [{
+    id: 'gemini',
+    name: 'Gemini Models',
+    windows: {
+      '5h': { available: true, remaining: 0.8, resetAt: new Date(reset5h).toISOString(), disabled: false },
+      weekly: { available: true, remaining: remWeekly, resetAt: new Date(resetWeekly).toISOString(), disabled: false },
+    },
+  }];
+
+  const est1 = await estimator.estimate({ scope: acct, groups: makeGroups(0.90), records: phase1Recs, activeModel: 'Gemini 4 Hydrogen (XHigh)', now: tPhase1, pricingOptions: postDecLive });
+  assert.ok(Math.abs(est1.groups[0].windows.weekly.totalQuotaUsd - 200) < 0.5, `Phase 1 expected ~$200, got ${est1.groups[0].windows.weekly.totalQuotaUsd}`);
+
+  // Phase 2: Switch to Carbon ($60 API => $60 base) consuming another 30% weekly (remaining = 0.60)
+  const phase2Recs = [
+    ...phase1Recs,
+    { id: 'c1', at: tPhase2 - 3600e3, model: 'Gemini 4 Carbon (High)', uncached: 5_000_000, cacheRead: 100_000_000, cacheWrite: 0, output: 1_000_000 }, // 20 + 20 + 20 = $60 API ($60 base)
+  ];
+  const est2 = await estimator.estimate({ scope: acct, groups: makeGroups(0.60), records: phase2Recs, activeModel: 'Gemini 4 Carbon (High)', now: tPhase2, pricingOptions: postDecLive });
+  const ww2 = est2.groups[0].windows.weekly;
+  assert.ok(Math.abs(ww2.totalQuotaUsd - 200) < 0.5, `Phase 2 expected ~$200, got ${ww2.totalQuotaUsd}`);
+  assert.ok(Math.abs(ww2.delta.totalQuotaUsd - 200) < 0.5, `Delta expected ~$200, got ${ww2.delta.totalQuotaUsd}`);
+
+  const mCarbon = est2.groups[0].models.find(m => m.model === 'Gemini 4 Carbon');
+  const mNeon = est2.groups[0].models.find(m => m.model === 'Gemini 4 Neon');
+  const mHydro = est2.groups[0].models.find(m => m.model === 'Gemini 4 Hydrogen');
+  assert.ok(mHydro.remainingWeeklyTokens > mNeon.remainingWeeklyTokens);
+  assert.ok(mNeon.remainingWeeklyTokens > mCarbon.remainingWeeklyTokens);
+  await estimator.writeQueue;
+});
+
+test('QuotaEstimator recalibrate resets baselines for family-shared accounts and filters foreign account sessions', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ag-quota-recal-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const estimator = new QuotaEstimator(dir);
+  const sharedAcct = scope('family-shared@example.test');
+  const foreignAcct = scope('other-local-acct@example.test');
+  const t0 = Date.UTC(2026, 11, 2, 6, 0, 0);
+  const reset5h = new Date(t0 + 4 * 3600e3).toISOString();
+  const resetWeekly = new Date(t0 + 5 * 86400e3).toISOString();
+  const reset3p = new Date(t0 + 3 * 86400e3).toISOString();
+
+  // Foreign account ran an active session [t0 - 30m, t0 - 15m]; its records leaked into sharedAcct's array
+  await estimator.estimate({
+    scope: foreignAcct,
+    groups: [{ id: 'gemini', name: 'Gemini', windows: { '5h': { available: true, remaining: 0.9, resetAt: reset5h }, weekly: { available: true, remaining: 0.9, resetAt: resetWeekly } } }],
+    records: [{ id: 'f1', at: t0 - 30 * 60e3, model: 'Gemini 4 Carbon', uncached: 5_000_000, cacheRead: 0, cacheWrite: 0, output: 0 }],
+    now: t0 - 30 * 60e3,
+  });
+  await estimator.estimate({
+    scope: foreignAcct,
+    groups: [{ id: 'gemini', name: 'Gemini', windows: { '5h': { available: true, remaining: 0.8, resetAt: reset5h }, weekly: { available: true, remaining: 0.85, resetAt: resetWeekly } } }],
+    records: [
+      { id: 'f1', at: t0 - 30 * 60e3, model: 'Gemini 4 Carbon', uncached: 5_000_000, cacheRead: 0, cacheWrite: 0, output: 0 },
+      { id: 'f2', at: t0 - 20 * 60e3, model: 'Gemini 4 Carbon', uncached: 5_000_000, cacheRead: 0, cacheWrite: 0, output: 0 },
+    ],
+    now: t0 - 15 * 60e3,
+  });
+  await estimator.writeQueue;
+
+  // Family members consumed 50% of sharedAcct's weekly while local device only spent $2 => artificially low $4 quota!
+  const pollutedRecords = [
+    { id: 'f2-leaked', at: t0 - 20 * 60e3, model: 'Gemini 4 Carbon', uncached: 50_000_000, cacheRead: 0, cacheWrite: 0, output: 0 }, // inside foreign span -> filtered!
+    { id: 'local-tiny', at: t0 - 5 * 60e3, model: 'Gemini 4 Carbon', uncached: 500_000, cacheRead: 0, cacheWrite: 0, output: 0 }, // $2 local
+  ];
+  const groupsAtT0 = [
+    {
+      id: 'gemini',
+      name: 'Gemini Models',
+      windows: {
+        '5h': { available: true, remaining: 0.60, resetAt: reset5h, disabled: false },
+        weekly: { available: true, remaining: 0.50, resetAt: resetWeekly, disabled: false },
+      },
+    },
+    {
+      id: '3p',
+      name: 'Claude and GPT models',
+      windows: {
+        '5h': { available: true, remaining: 0.80, resetAt: reset5h, disabled: false },
+        weekly: { available: true, remaining: 0.70, resetAt: reset3p, disabled: false },
+      },
+    },
+  ];
+  const beforeRecal = await estimator.estimate({ scope: sharedAcct, groups: groupsAtT0, records: pollutedRecords, now: t0 });
+  // Foreign 50M record was excluded; only local $2 / 0.50 = $4.00 shows family-shared under-estimation
+  assert.equal(beforeRecal.groups[0].windows.weekly.usedCostUsd, 2);
+  assert.equal(beforeRecal.groups[0].windows.weekly.totalQuotaUsd, 4);
+
+  // User clicks Recalibrate -> resets all active windows across Gemini and 3p
+  const recalRes = await estimator.recalibrate({ scope: sharedAcct, groups: groupsAtT0, now: t0 });
+  assert.equal(recalRes.ok, true);
+  assert.ok(recalRes.baselines['gemini:5h']);
+  assert.ok(recalRes.baselines['gemini:weekly']);
+  assert.ok(recalRes.baselines['3p:5h']);
+  assert.ok(recalRes.baselines['3p:weekly']);
+
+  const rightAfter = await estimator.estimate({ scope: sharedAcct, groups: groupsAtT0, records: pollutedRecords, now: t0 + 1000 });
+  assert.equal(rightAfter.groups[0].windows.weekly.calibrated, false);
+  assert.equal(rightAfter.groups[0].windows.weekly.reason, 'recalibrated-waiting');
+  assert.equal(rightAfter.groups[0].windows.weekly.recalibratedAt, new Date(t0).toISOString());
+  assert.equal(rightAfter.groups[1].windows.weekly.reason, 'recalibrated-waiting');
+
+  // Subsequent local usage after t0: $10 Carbon drops weekly from 50% -> 45% (5% post-baseline delta => $200 pool!)
+  const postRecalRecords = [
+    ...pollutedRecords,
+    { id: 'post-recal-1', at: t0 + 120e3, model: 'Gemini 4 Carbon', uncached: 2_500_000, cacheRead: 0, cacheWrite: 0, output: 0 }, // $10
+  ];
+  const groupsAfterSpend = [
+    {
+      ...groupsAtT0[0],
+      windows: {
+        '5h': { available: true, remaining: 0.40, resetAt: reset5h, disabled: false }, // 60% -> 40% = 20% delta => $10 / 0.20 = $50 pool!
+        weekly: { available: true, remaining: 0.45, resetAt: resetWeekly, disabled: false }, // 50% -> 45% = 5% delta => $10 / 0.05 = $200 pool!
+      },
+    },
+    groupsAtT0[1],
+  ];
+  const recovered = await estimator.estimate({ scope: sharedAcct, groups: groupsAfterSpend, records: postRecalRecords, now: t0 + 180e3 });
+  assert.equal(recovered.groups[0].windows['5h'].totalQuotaUsd, 50);
+  assert.equal(recovered.groups[0].windows['5h'].remainingQuotaUsd, 20);
+  assert.equal(recovered.groups[0].windows.weekly.totalQuotaUsd, 200);
+  assert.equal(recovered.groups[0].windows.weekly.remainingQuotaUsd, 90);
+
+  // Next weekly reset automatically expires the old baseline
+  const nextWeekNow = Date.parse(resetWeekly) + 60e3;
+  const nextWeekReset = new Date(nextWeekNow + WINDOW_MS.weekly).toISOString();
+  const nextCycle = await estimator.estimate({
+    scope: sharedAcct,
+    groups: [{
+      ...groupsAtT0[0],
+      windows: {
+        '5h': { available: true, remaining: 1.0, resetAt: new Date(nextWeekNow + WINDOW_MS['5h']).toISOString(), disabled: false },
+        weekly: { available: true, remaining: 1.0, resetAt: nextWeekReset, disabled: false },
+      },
+    }],
+    records: postRecalRecords,
+    now: nextWeekNow,
+  });
+  assert.equal(nextCycle.groups[0].windows.weekly.recalibratedAt, null);
+  assert.equal(nextCycle.groups[0].windows.weekly.totalQuotaUsd, 200);
+  assert.equal(nextCycle.groups[0].windows.weekly.calibrationSource, 'prior-window');
   await estimator.writeQueue;
 });

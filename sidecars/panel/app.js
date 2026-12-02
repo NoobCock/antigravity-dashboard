@@ -123,7 +123,7 @@ function renderQuota(window, prefix) {
     } else if (estW?.available) {
       usdRow.hidden = true;
       tokRow.hidden = false;
-      $(`${prefix}-est-tok`).textContent = t('estWaiting');
+      $(`${prefix}-est-tok`).textContent = t(estW.recalibratedAt ? 'estWaitingRecal' : 'estWaiting');
     } else {
       usdRow.hidden = true;
       tokRow.hidden = true;
@@ -982,7 +982,14 @@ if(window.__agPulseUsageFactory&&$('cache-card')){
     if(!response.ok)throw new Error(data?.error||'Pricing update failed');
     return data;
   };
-  usageDashboard=window.__agPulseUsageFactory({root:document.body,language,setMarkup:(el,html)=>{el.innerHTML=html;},hostLabel:'Antigravity',guideDismissed:usageGuideDismissed,onDismissGuide:async()=>{const saved=await preferenceRequest({usageGuideDismissed:true});if(saved?.usageGuideDismissed!==true)throw Error('Usage guide could not be saved');usageGuideDismissed=true;usageDashboard?.syncGuideDismissed();},onLanguage:next=>preferences.choose(next),onRefresh:()=>refreshManually(),onPricing:pricingRequest});
+  const recalibrateRequest=async()=>{
+    const transport=host?.fetch?host.fetch.bind(host):fetch;
+    const response=await transport('/api/quota',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'recalibrate'})});
+    const data=await response.json().catch(()=>({ok:false,error:'Quota recalibration failed'}));
+    if(!response.ok||data?.ok===false)throw new Error(data?.error||'Quota recalibration failed');
+    return data;
+  };
+  usageDashboard=window.__agPulseUsageFactory({root:document.body,language,setMarkup:(el,html)=>{el.innerHTML=html;},hostLabel:'Antigravity',guideDismissed:usageGuideDismissed,onDismissGuide:async()=>{const saved=await preferenceRequest({usageGuideDismissed:true});if(saved?.usageGuideDismissed!==true)throw Error('Usage guide could not be saved');usageGuideDismissed=true;usageDashboard?.syncGuideDismissed();},onLanguage:next=>preferences.choose(next),onRefresh:()=>refreshManually(),onPricing:pricingRequest,onRecalibrate:recalibrateRequest});
   $('open-usage').addEventListener('click',()=>usageDashboard.open(snapshot?.usage,$('open-usage'),null,$('open-usage').getBoundingClientRect()));
   if($('context-card')){
     const estEntry=document.createElement('div');estEntry.id='est-entry';estEntry.hidden=true;

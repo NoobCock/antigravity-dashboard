@@ -849,6 +849,81 @@ try{
       if(span?.firstChild)span.firstChild.nodeValue='80% left';
     });
     await page.waitForFunction(()=>document.querySelector('#row-gem-5h .ag-rem-fill')?.style.width==='80%');
+
+    // Recalibrate button in popup footer opens inline confirmation, cancels cleanly, and confirms without closing popup
+    let recalCalls=0;
+    await page.route('**/api/quota**',async route=>{
+      recalCalls++;
+      const nowIso=new Date().toISOString();
+      quotaEstimate.groups[0].windows['5h']={available:true,remaining:0.80,calibrated:false,recalibratedAt:nowIso,resetAt:quotaEstimate.groups[0].windows['5h'].resetAt};
+      quotaEstimate.groups[0].windows.weekly={available:true,remaining:0.87,calibrated:false,recalibratedAt:nowIso,resetAt:quotaEstimate.groups[0].windows.weekly.resetAt};
+      return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,recalibratedAt:nowIso})});
+    });
+    await page.locator('[data-ag-pulse-recal="trigger"]').click();
+    assert.equal(await page.locator('#usage-menu').isVisible(),true,'Clicking Recalibrate must keep native Usage popup open');
+    assert.equal(await page.locator('[data-ag-pulse-recal="confirm"]').isVisible(),true);
+    await page.locator('[data-ag-pulse-recal="cancel"]').click();
+    assert.equal(recalCalls,0,'Canceling recalibration must not invoke endpoint');
+    assert.equal(await page.locator('[data-ag-pulse-recal="trigger"]').isVisible(),true);
+    await page.locator('[data-ag-pulse-recal="trigger"]').click();
+    await page.locator('[data-ag-pulse-recal="confirm"]').click();
+    await page.waitForFunction(()=>document.querySelector('#row-gem-5h .ag-est-pending')?.textContent?.includes('Reset'));
+    assert.equal(recalCalls,1,'Confirming recalibration invokes /api/quota once');
+    assert.match(await page.locator('#row-gem-week .ag-est-pending').textContent(),/Reset/);
+  },{realTimers:true});
+  await check('Working anchor pill tracks scrolling and layout shifts via compositor translate3d without lag',async page=>{
+    const nowIso=new Date().toISOString();
+    await page.route('**/api/metrics**',route=>route.fulfill({
+      contentType:'application/json',
+      body:JSON.stringify({
+        connection:'live',
+        groups:[],
+        speed:{
+          conversationId:conversation,
+          model:'Gemini 4 Carbon',
+          counts:{output:120,responseOutput:100,thinkingOutput:20},
+          liveTiming:{isRunning:true,activeModelStartedAt:nowIso,liveWorkingSince:nowIso},
+          liveActivity:{stage:'thinking',startedAt:nowIso,turnStartedAt:nowIso,turnRequests:1,turnToolCount:0},
+          cache:null,
+          context:null,
+        },
+      }),
+    }));
+    await page.evaluate(()=>{
+      const chat=document.createElement('div');
+      chat.id='chat-scroll-pane';
+      chat.style.cssText='max-width:790px;margin:0 auto 12px;height:220px;overflow-y:auto;position:relative;';
+      chat.innerHTML='<div style="height:260px"></div><div id="host-working-row" style="height:24px"><span id="host-working-label" class="shimmer-text">Working...</span></div><div style="height:260px"></div>';
+      const comp=document.querySelector('.rounded-composer');
+      const wrap=document.createElement('div');
+      wrap.setAttribute('data-testid','conversation-view');
+      wrap.setAttribute('data-cascade-id','11111111-1111-1111-1111-111111111111');
+      comp.parentElement.insertBefore(wrap,comp);
+      wrap.append(chat,comp);
+      chat.scrollTop=160;
+    });
+    await page.evaluate(()=>window.dispatchEvent(new Event('resize')));
+    const pill=host(page).locator('#live-anchor-pill');
+    await pill.waitFor({state:'visible',timeout:4000});
+    const initial=await page.evaluate(()=>{
+      const p=document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('live-anchor-pill');
+      const w=document.getElementById('host-working-label');
+      return {tx:p.style.transform,pr:p.getBoundingClientRect(),wr:w.getBoundingClientRect()};
+    });
+    assert.match(initial.tx,/^translate3d\(/,'Anchor pill must position via compositor translate3d');
+    assert.ok(Math.abs(initial.pr.left-(initial.wr.right+8))<=2,'Anchor pill sits 8px to the right of Working text');
+    // Scroll chat pane by 60px -> pill must track by -60px on the immediate scroll/rAF pass without waiting for 500ms timer
+    const afterScroll=await page.evaluate(async()=>{
+      const chat=document.getElementById('chat-scroll-pane');
+      chat.scrollTop=220;
+      chat.dispatchEvent(new Event('scroll',{bubbles:false}));
+      await new Promise(r=>requestAnimationFrame(()=>r()));
+      const p=document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('live-anchor-pill');
+      const w=document.getElementById('host-working-label');
+      return {pr:p.getBoundingClientRect(),wr:w.getBoundingClientRect()};
+    });
+    assert.ok(Math.abs((initial.pr.top-afterScroll.pr.top)-60)<=2,`Expected ~60px delta, got ${initial.pr.top-afterScroll.pr.top}`);
+    assert.ok(Math.abs(afterScroll.pr.top+(afterScroll.pr.height/2)-(afterScroll.wr.top+afterScroll.wr.height/2))<=2,'Pill stays vertically centered on Working text after scroll');
   },{realTimers:true});
   await check('detachment with native browser timers has no popover exception',async page=>{
     // Same reproducer that failed on PR c8a26a4, without a mocked clock.

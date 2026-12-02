@@ -90,10 +90,19 @@ const runtimeSettings = () => {
   try { if (JSON.parse(readFileSync(join(homedir(),'.gemini','config','config.json'),'utf8').replace(/^\uFEFF/,'')).plugins?.['antigravity-pulse']?.enabled === false) settings.enabled = false; } catch {}
   return settings;
 };
+const handleQuotaAction = async (input = {}) => {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || input.action !== 'recalibrate') {
+    throw new Error('Unsupported quota action');
+  }
+  await store.refreshQuota(true);
+  if (!store.identity) throw new Error('Account identity unavailable');
+  return quotaEstimator.recalibrate({ scope: store.identity, groups: store.quota || [] });
+};
 const integration = new RuntimeUi({
   snapshot: (input, options) => metrics(input, options),
   preferences,
   pricing: pricingStore,
+  quota: { handleAction: handleQuotaAction },
   updater,
   owner:ownership?.token,owns:()=>ownership?ownership.isOwner():true,
   source: makeRendererSource(readFileSync(join(HERE,'..','..','compat','i18n.cjs'),'utf8'),readFileSync(join(HERE,'..','..','compat','inline-widget.cjs'),'utf8'),readFileSync(join(HERE,'..','..','compat','theme.cjs'),'utf8'),ownership?.token,ownership?.startedAt,usageSource()),
@@ -121,6 +130,7 @@ if (process.env.ANTIGRAVITY_SIDECAR_WEB_PORT) {
   app.api('/api/preferences',async data=>{try{return await preferences.set(data);}catch{return new Response(JSON.stringify({error:'Language preference could not be saved'}),{status:400,contentType:'application/json'});}},'POST');
   app.api('/api/pricing',()=>pricingStore.snapshot(),'GET');
   app.api('/api/pricing',async data=>{try{return await pricingStore.handleAction(data);}catch(e){return new Response(JSON.stringify({ok:false,error:e?.message||'Pricing update failed'}),{status:400,contentType:'application/json'});}},'POST');
+  app.api('/api/quota',async data=>{try{return await handleQuotaAction(data);}catch(e){return new Response(JSON.stringify({ok:false,error:e?.message||'Quota recalibration failed'}),{status:400,contentType:'application/json'});}},'POST');
   app.api('/api/update',async()=>{await updater.load();return updater.snapshot();},'GET');
   app.api('/api/update',async data=>{try{return await updater.handleAction(data);}catch(e){return new Response(JSON.stringify({ok:false,error:e?.message||'Update action failed'}),{status:400,contentType:'application/json'});}},'POST');
   app.run();
@@ -175,6 +185,19 @@ if (process.env.ANTIGRAVITY_SIDECAR_WEB_PORT) {
         try {for await(const chunk of req){body+=chunk;if(body.length>4096)throw new Error('Pricing payload too large');}
           res.end(JSON.stringify(await pricingStore.handleAction(JSON.parse(body))));
         }catch(e){res.writeHead(400);res.end(JSON.stringify({ok:false,error:e?.message||'Pricing update failed'}));}
+        return;
+      }
+      res.writeHead(405);res.end();return;
+    }
+    if (url.pathname === '/api/quota') {
+      const sameOrigin=req.headers.origin===`http://${host}`;
+      if(req.headers.origin&&!sameOrigin){res.writeHead(403);res.end();return;}
+      res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
+      if(req.method==='POST'&&sameOrigin&&String(req.headers['content-type']).startsWith('application/json')){
+        let body='';
+        try {for await(const chunk of req){body+=chunk;if(body.length>1024)throw new Error('Quota payload too large');}
+          res.end(JSON.stringify(await handleQuotaAction(JSON.parse(body))));
+        }catch(e){res.writeHead(400);res.end(JSON.stringify({ok:false,error:e?.message||'Quota recalibration failed'}));}
         return;
       }
       res.writeHead(405);res.end();return;

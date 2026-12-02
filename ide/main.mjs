@@ -61,7 +61,15 @@ const snapshot=async(input,{signal=null}={})=>{
   }).catch(()=>({groups:[],pricingMeta}));
   return {...value,quotaEstimate,usage:usageSnapshot?{...usageSnapshot,quotaEstimate}:null,enabled:true,preferences:prefs};
 };
-const ui=new RuntimeUi({profile,source,owner,owns:()=>ownership.isOwner(),preferences,pricing:pricingStore,snapshot,dataDir:data,targetOrigin:()=> 'vscode-file://vscode-app',
+const handleQuotaAction=async(input={})=>{
+  if(!input||typeof input!=='object'||Array.isArray(input)||input.action!=='recalibrate')throw Error('Unsupported quota action');
+  const server=await client.discover();
+  if(server.pid!==store.serverPid){store.epoch++;store.identity=null;store.quota=null;store.quotaAt=0;store.sessions.clear();store.serverPid=server.pid;}
+  await store.refreshQuota(true);
+  if(!store.identity)throw Error('Account identity unavailable');
+  return quotaEstimator.recalibrate({scope:store.identity,groups:store.quota||[]});
+};
+const ui=new RuntimeUi({profile,source,owner,owns:()=>ownership.isOwner(),preferences,pricing:pricingStore,quota:{handleAction:handleQuotaAction},snapshot,dataDir:data,targetOrigin:()=> 'vscode-file://vscode-app',
   discover:async()=>{const result=await ideTargets(profile);debugPort=result.port;await client.discover();return result.targets;}});
 await mkdir(data,{recursive:true});
 await writeFile(join(data,'runtime.json'),JSON.stringify({pid:process.pid,startedAt:new Date().toISOString(),mode:'ide'}));

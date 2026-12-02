@@ -37,6 +37,38 @@ module.exports = function installAgPulseIpc(electron, authorities) {
       return await store.handleAction(input);
     }catch{pricingStore=null;return {ok:false,error:'Pricing could not be updated'};}
   });
+  electron.ipcMain.handle('ag-pulse:quota',async(event,input={})=>{
+    try {
+      const origin=new URL(event.senderFrame?.url||event.sender.getURL());
+      if(!['127.0.0.1','localhost','[::1]'].includes(origin.hostname)||!['http:','https:'].includes(origin.protocol))throw new Error('Invalid quota origin');
+      if(!input||typeof input!=='object'||Array.isArray(input)||input.action!=='recalibrate'||Object.keys(input).some(k=>k!=='action'))throw new Error('Invalid quota input');
+      const endpoints=[];
+      try {
+        const file=path.join(os.homedir(),'.gemini','antigravity','sidecar_data','antigravity-pulse','panel','logs','sidecar.log');
+        const log=fs.readFileSync(file,'utf8').slice(-262144);
+        const port=[...log.matchAll(/\[sidecar\] listening on 127\.0\.0\.1:(\d+)/g)].at(-1)?.[1];
+        if(port)endpoints.push(`http://127.0.0.1:${port}/`);
+      } catch {}
+      const gateway=[...authorities].find(([key])=>key.startsWith('antigravity-pulse--panel-'))?.[1];
+      if(gateway&&!endpoints.includes(gateway))endpoints.push(gateway);
+      const postQuota=endpoint=>new Promise((resolve,reject)=>{
+        try{
+          const url=new URL(endpoint);
+          if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname)||url.protocol!=='http:'){reject(new Error('Invalid endpoint'));return;}
+          const payload=JSON.stringify({action:'recalibrate'});
+          const req=http.request({hostname:'127.0.0.1',port:url.port,path:'/api/quota',method:'POST',headers:{'Host':`127.0.0.1:${url.port}`,'Origin':`http://127.0.0.1:${url.port}`,'Content-Type':'application/json','Content-Length':Buffer.byteLength(payload)}},res=>{
+            let body='';res.setEncoding('utf8');
+            res.on('data',c=>{body+=c;if(body.length>16384)req.destroy(new Error('Payload too large'));});
+            res.on('end',()=>{try{const out=JSON.parse(body);if(res.statusCode!==200||out?.ok===false)throw new Error(out?.error||'Quota recalibration failed');resolve(out);}catch(e){reject(e);}});
+          });
+          req.on('error',reject);req.setTimeout(10000,()=>req.destroy(new Error('Quota timeout')));
+          req.write(payload);req.end();
+        }catch(e){reject(e);}
+      });
+      for(const ep of endpoints){try{return await postQuota(ep);}catch{}}
+      return {ok:false,error:'Quota could not be recalibrated'};
+    }catch{return {ok:false,error:'Quota could not be recalibrated'};}
+  });
   electron.ipcMain.on('ag-pulse:diagnostic',(event,state={})=>{
     try {
       const origin=new URL(event.senderFrame?.url||event.sender.getURL());
