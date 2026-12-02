@@ -316,7 +316,45 @@ export class QuotaEstimator {
       const windows = {};
       for (const windowName of ['5h', 'weekly']) {
         const bucket = group.windows?.[windowName];
-        if (!bucket?.available || bucket.disabled || typeof bucket.remaining !== 'number' || !Number.isFinite(bucket.remaining)) {
+        if (!bucket?.available) {
+          windows[windowName] = { available: false, calibrated: false, reason: 'window-unavailable' };
+          continue;
+        }
+        if (bucket.disabled) {
+          const weeklyExhausted = windowName === '5h' && weeklyBucket?.available && !weeklyBucket.disabled && weeklyBucket.remaining === 0;
+          const rawRem = typeof bucket.remaining === 'number' && Number.isFinite(bucket.remaining)
+            ? Math.max(0, Math.min(1, bucket.remaining))
+            : null;
+          windows[windowName] = {
+            available: true,
+            disabled: true,
+            blockedByWeekly: weeklyExhausted,
+            calibrated: false,
+            calibrationSource: null,
+            confidence: null,
+            reason: weeklyExhausted ? 'weekly-exhausted' : 'window-disabled',
+            remaining: rawRem !== null ? round(rawRem, 6) : null,
+            usedFraction: rawRem !== null ? round(1 - rawRem, 6) : null,
+            windowStartAt: null,
+            resetAt: bucket.resetAt || null,
+            usedCostUsd: 0,
+            usedTokens: 0,
+            windowRequests: 0,
+            unpricedRequests: 0,
+            totalQuotaUsd: null,
+            remainingQuotaUsd: weeklyExhausted ? 0 : null,
+            blendedCostPer1M: null,
+            cacheHitRate: null,
+            shares: null,
+            estimatedRemainingTokens: weeklyExhausted ? 0 : null,
+            estimatedTotalTokens: null,
+            activeModelRemainingTokens: weeklyExhausted ? 0 : null,
+            breakdown: null,
+            delta: { available: false, reason: 'disabled' },
+          };
+          continue;
+        }
+        if (typeof bucket.remaining !== 'number' || !Number.isFinite(bucket.remaining)) {
           windows[windowName] = { available: false, calibrated: false, reason: 'window-unavailable' };
           continue;
         }

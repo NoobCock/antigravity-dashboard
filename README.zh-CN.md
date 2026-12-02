@@ -15,9 +15,13 @@
 
 ## 界面预览
 
-### TPS 折线图与状态栏
+### TPS 折线图与工作明细
 
-![TPS 折线图与状态栏](docs/assets/preview-tps.png)
+![TPS 折线图与工作明细](docs/assets/preview-tps.png)
+
+### 等待计时与实时工作详情
+
+![等待计时与实时工作详情](docs/assets/preview-live.png)
 
 ### 上下文占用明细
 
@@ -27,9 +31,13 @@
 
 ![自带额度弹窗中的预算估算](docs/assets/preview-quota.png)
 
-### 用量概览
+### 用量概览与每日项目分布
 
-![用量概览](docs/assets/preview-activity.png)
+![用量概览与每日项目分布](docs/assets/preview-activity.png)
+
+### 按项目统计
+
+![按项目统计](docs/assets/preview-projects.png)
 
 ### 按模型与思考等级统计
 

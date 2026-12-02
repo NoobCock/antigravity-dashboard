@@ -1,4 +1,4 @@
-# Antigravity Dashboard
+# antigravity-dashboard
 
 A status bar and token usage dashboard plugin for Antigravity.
 
@@ -15,9 +15,13 @@ A status bar and token usage dashboard plugin for Antigravity.
 
 ## Screenshots
 
-### TPS chart & status bar
+### TPS chart & working details
 
-![TPS chart and status bar](docs/assets/preview-tps.png)
+![TPS chart and working details](docs/assets/preview-tps.png)
+
+### Live work progress & waiting timer
+
+![Live work progress and waiting timer](docs/assets/preview-live.png)
 
 ### Context breakdown
 
@@ -27,9 +31,13 @@ A status bar and token usage dashboard plugin for Antigravity.
 
 ![Quota estimates in built-in View Usage popup](docs/assets/preview-quota.png)
 
-### Activity overview
+### Activity overview & daily projects
 
-![Token usage activity overview](docs/assets/preview-activity.png)
+![Token usage activity overview and daily projects](docs/assets/preview-activity.png)
+
+### Usage by project
+
+![Token usage by project](docs/assets/preview-projects.png)
 
 ### Usage details
 

@@ -68,7 +68,8 @@ module.exports = function installAgPulseInlineWidget() {
     convoCache.delete(id);convoCache.set(id,speed);
     if(convoCache.size>40)convoCache.delete(convoCache.keys().next().value);
   }
-  let composer=null,layoutFrame=null,layoutThrottleTimer=null,lastLayoutAt=0,nativeUsageInjected=false;
+  let composer=null,layoutFrame=null,layoutThrottleTimer=null,lastLayoutAt=0,nativeUsageInjected=false,nativeQuotaForceAt=0,nativeQuotaForceQueued=false,nativePopupObserver=null,observedNativePopup=null;
+  const seenNativePopups=new WeakSet(),popupMismatchState=new WeakMap();
   let usageDashboard=null;
   let densityFrame=null,densityMotion=null,densityProbe=null;
   const densityMedia=matchMedia('(prefers-reduced-motion: reduce)');
@@ -2656,6 +2657,7 @@ module.exports = function installAgPulseInlineWidget() {
         [data-ag-pulse-has-est="1"]>:nth-child(2)>span:first-child{font-size:15px!important;line-height:19px!important;font-weight:660!important;letter-spacing:-.025em;color:var(--foreground,inherit)!important;opacity:1!important}
         [data-ag-pulse-has-est="1"][data-ag-pulse-quota-level="low"]>:nth-child(2)>span:first-child{color:#f59e0b!important}
         [data-ag-pulse-has-est="1"][data-ag-pulse-quota-level="critical"]>:nth-child(2)>span:first-child{color:#ef4444!important}
+        [data-ag-pulse-has-est="1"][data-ag-pulse-quota-level="disabled"]>:nth-child(2)>span:first-child{opacity:.58!important}
         [data-ag-pulse-has-est="1"]>:nth-child(2)>div{display:none!important}
         [data-ag-pulse-quota-ext="bar"]{grid-column:1 / -1;grid-row:2;margin-top:7px}
         [data-ag-pulse-quota-ext="bar"] .ag-rem-track{height:6px;width:100%;border-radius:999px;background:color-mix(in srgb,var(--foreground,#888) 14%,transparent);overflow:hidden}
@@ -2663,6 +2665,7 @@ module.exports = function installAgPulseInlineWidget() {
         [data-ag-pulse-quota-ext="bar"] .ag-rem-fill{display:block;height:100%;width:0;border-radius:999px;background:#22c55e;transition:width 220ms cubic-bezier(.22,1,.36,1),background-color 180ms ease}
         [data-ag-pulse-quota-ext="bar"] .ag-rem-fill[data-level="low"]{background:#f59e0b}
         [data-ag-pulse-quota-ext="bar"] .ag-rem-fill[data-level="critical"]{background:#ef4444}
+        [data-ag-pulse-quota-ext="bar"] .ag-rem-fill[data-level="disabled"]{background:color-mix(in srgb,var(--foreground,#888) 28%,transparent)}
         [data-ag-pulse-has-est="1"]>.col-span-2{grid-column:1 / -1!important;grid-row:3!important;margin-top:7px!important;padding-top:0!important;border-top:0!important;font-size:11.5px!important;line-height:16px!important;font-weight:560!important;color:var(--foreground,inherit)!important;opacity:.94!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;font-variant-numeric:tabular-nums}
         [data-ag-pulse-has-est="1"]>.col-span-2 *{color:inherit!important;opacity:1!important}
         [data-ag-pulse-quota-ext="est"]{grid-column:1 / -1;grid-row:4;display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-top:7px;padding-top:5px;border-top:1px solid var(--border,rgba(128,128,128,.1));min-width:0;font-variant-numeric:tabular-nums}
@@ -2726,19 +2729,71 @@ module.exports = function installAgPulseInlineWidget() {
     if(/claude|gpt|3p|anthropic|openai/i.test(title))return estGroups.find(g=>/3p|claude|gpt|anthropic|openai/i.test(hay(g)))||null;
     return estGroups.find(g=>String(g.name||'').toLowerCase()===title.toLowerCase())||estGroups[0]||null;
   }
+  const parseResetsInInfo=txt=>{
+    const m=String(txt||'').match(/Resets?\s+in\s+(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?/i);
+    if(!m||(!m[1]&&!m[2]&&!m[3]))return null;
+    return {
+      sec:(Number(m[1]||0)*86400)+(Number(m[2]||0)*3600)+(Number(m[3]||0)*60),
+      hasMinutes:Boolean(m[3]),
+    };
+  };
+  function syncNativePopupObserver(popup){
+    if(observedNativePopup===popup)return;
+    nativePopupObserver?.disconnect();
+    nativePopupObserver=null;
+    observedNativePopup=null;
+    if(!popup||disposed)return;
+    observedNativePopup=popup;
+    nativePopupObserver=new MutationObserver(records=>{
+      const relevant=records.some(record=>{
+        const hostEl=record.target?.nodeType===3?record.target.parentElement:record.target;
+        if(hostEl instanceof Element&&(hostEl.hasAttribute('data-ag-pulse-quota-ext')||hostEl.closest('[data-ag-pulse-quota-ext]')))return false;
+        if(record.type==='attributes'&&['data-ag-pulse-usage-popup','data-ag-pulse-has-est','data-ag-pulse-quota-level'].includes(record.attributeName))return false;
+        return true;
+      });
+      if(relevant)scheduleNativeUsageSync();
+    });
+    nativePopupObserver.observe(popup,{childList:true,subtree:true,characterData:true});
+  }
+  function triggerNativeUsageRefresh(reason='open'){
+    if(disposed||surface||nativeQuotaForceQueued)return;
+    const minGap=reason==='mismatch'?2500:5000;
+    if(Date.now()-nativeQuotaForceAt<minGap)return;
+    nativeQuotaForceAt=Date.now();
+    nativeQuotaForceQueued=true;
+    const epoch=requestEpoch;
+    (async()=>{
+      try{
+        if(pending)await refreshRequest;
+        if(!disposed&&epoch===requestEpoch&&findNativeUsagePopup())await refresh(true);
+      }finally{
+        nativeQuotaForceQueued=false;
+      }
+    })();
+  }
   function enhanceNativeUsagePopup(){
     if(disposed||surface||!data)return;
     const found=findNativeUsagePopup();
-    if(!found)return;
+    if(!found){syncNativePopupObserver(null);return;}
     ensureNativeUsageStyle();
     nativeUsageInjected=true;
     const {popup,inner}=found;
+    syncNativePopupObserver(popup);
+    if(!seenNativePopups.has(popup)){
+      seenNativePopups.add(popup);
+      triggerNativeUsageRefresh('open');
+    }
     if(popup.getAttribute('data-ag-pulse-usage-popup')!=='1')popup.setAttribute('data-ag-pulse-usage-popup','1');
     const estGroups=data.quotaEstimate?.groups||[];
     const rows=[...inner.querySelectorAll('div.grid')].filter(isUsageQuotaRow);
+    const now=Date.now();
+    let hasMismatch=false;
+    const domParts=[];
     for(const row of rows){
       const firstText=(row.children[0]?.textContent||'').trim();
+      const pctText=(row.children[1]?.textContent||'').trim();
       const subText=(row.children[2]&&!row.children[2].hasAttribute('data-ag-pulse-quota-ext')?row.children[2].textContent:'').trim();
+      domParts.push(`${firstText}|${pctText}|${subText}`);
       const groupContainer=row.closest('[role="group"]')||row.parentElement;
       const parentFirst=groupContainer?.firstElementChild;
       const groupTitle=(parentFirst&&parentFirst!==row&&!parentFirst.classList.contains('grid')&&!parentFirst.contains(row))?(parentFirst.textContent||'').trim():firstText;
@@ -2755,12 +2810,21 @@ module.exports = function installAgPulseInlineWidget() {
         row.removeAttribute('data-ag-pulse-quota-level');
         continue;
       }
-      let remFrac=typeof w.remaining==='number'&&Number.isFinite(w.remaining)?Math.max(0,Math.min(1,w.remaining)):null;
-      if(remFrac===null){
-        const pm=(row.children[1]?.textContent||'').match(/(\d+(?:\.\d+)?)\s*%/);
-        if(pm)remFrac=Math.max(0,Math.min(1,Number(pm[1])/100));
-      }
-      const level=remFrac!==null?(remFrac<0.05?'critical':remFrac<0.2?'low':'ok'):'ok';
+      const isDisabled=Boolean(w.disabled);
+      const pm=pctText.match(/(\d+(?:\.\d+)?)\s*%/);
+      const domFrac=pm?Math.max(0,Math.min(1,Number(pm[1])/100)):null;
+      const estFrac=typeof w.remaining==='number'&&Number.isFinite(w.remaining)?Math.max(0,Math.min(1,w.remaining)):null;
+      const fracMismatch=!isDisabled&&domFrac!==null&&estFrac!==null&&(Math.abs(domFrac-estFrac)>0.015||(domFrac===0&&estFrac>=0.006));
+      const estResetMs=w.resetAt?Date.parse(w.resetAt):NaN;
+      const estResetSec=Number.isFinite(estResetMs)?Math.max(0,(estResetMs-now)/1000):null;
+      const domReset=parseResetsInInfo(subText);
+      const resetTol=domReset?.hasMinutes?1800:4200;
+      const resetMismatch=!isDisabled&&domReset!==null&&estResetSec!==null&&Math.abs(domReset.sec-estResetSec)>resetTol;
+      const quotaMismatch=fracMismatch||resetMismatch;
+      if(quotaMismatch)hasMismatch=true;
+      // Trust live DOM percentage whenever backend estimate lags across account switch or reset.
+      const remFrac=domFrac!==null?(estFrac!==null&&!fracMismatch?estFrac:domFrac):estFrac;
+      const level=isDisabled?'disabled':(remFrac!==null?(remFrac<0.05?'critical':remFrac<0.2?'low':'ok'):'ok');
       if(row.getAttribute('data-ag-pulse-quota-level')!==level)row.setAttribute('data-ag-pulse-quota-level',level);
       if(!barWrap){
         barWrap=document.createElement('div');
@@ -2787,8 +2851,12 @@ module.exports = function installAgPulseInlineWidget() {
         row.append(badge);
       }
       if(row.getAttribute('data-ag-pulse-has-est')!=='1')row.setAttribute('data-ag-pulse-has-est','1');
-      let remUsd='',totUsd='',tokStr='',titleStr='',isPending=false;
-      if(w.calibrated){
+      let remUsd='',totUsd='',tokStr='',titleStr='',isPending=false,pendingText='';
+      if(isDisabled){
+        isPending=true;
+        pendingText=t(w.blockedByWeekly?'estWeeklyPaused':'estWindowDisabled');
+        titleStr=w.blockedByWeekly?t('estWeeklyPausedSub'):t('disabledQuota');
+      }else if(!quotaMismatch&&w.calibrated){
         if(w.totalQuotaUsd!=null){
           remUsd=`~${fmtShortUsd(w.remainingQuotaUsd)}`;
           totUsd=`/ ${fmtShortUsd(w.totalQuotaUsd)}`;
@@ -2801,14 +2869,15 @@ module.exports = function installAgPulseInlineWidget() {
         titleStr=[usdTip,tokTip].filter(Boolean).join(' · ')+prior;
       }else{
         isPending=true;
+        pendingText=t('estWaiting');
         titleStr=`${t('estWaiting')} · ${t('estWaitingSub')}`;
       }
-      const sig=`${isPending?1:0}|${remUsd}|${totUsd}|${tokStr}|${language.language}`;
+      const sig=`${isPending?pendingText:''}|${remUsd}|${totUsd}|${tokStr}|${language.language}`;
       if(badge.dataset.sig!==sig){
         badge.dataset.sig=sig;
         badge.replaceChildren();
         if(isPending){
-          const p=document.createElement('span');p.className='ag-est-pending';p.textContent=t('estWaiting');
+          const p=document.createElement('span');p.className='ag-est-pending';p.textContent=pendingText;
           badge.append(p);
         }else if(remUsd){
           const usd=document.createElement('span');usd.className='ag-est-usd';
@@ -2828,6 +2897,12 @@ module.exports = function installAgPulseInlineWidget() {
         }
       }
       if(badge.title!==titleStr)badge.title=titleStr;
+    }
+    if(hasMismatch){
+      const domSig=domParts.join('\n');
+      let st=popupMismatchState.get(popup);
+      if(!st||st.sig!==domSig){st={sig:domSig,tries:0};popupMismatchState.set(popup,st);}
+      if(st.tries<2){st.tries++;triggerNativeUsageRefresh('mismatch');}
     }
     let footer=inner.querySelector('[data-ag-pulse-quota-ext="footer"]');
     if(usageDashboard&&data.usage){
@@ -2871,6 +2946,7 @@ module.exports = function installAgPulseInlineWidget() {
   }
   function disposeNativeUsagePanel(){
     if(nativeUsageFrame!==null){cancelAnimationFrame(nativeUsageFrame);nativeUsageFrame=null;}
+    syncNativePopupObserver(null);
     for(const el of document.querySelectorAll('[data-ag-pulse-quota-ext]'))el.remove();
     for(const el of document.querySelectorAll('[data-ag-pulse-usage-popup]'))el.removeAttribute('data-ag-pulse-usage-popup');
     for(const el of document.querySelectorAll('[data-ag-pulse-has-est]'))el.removeAttribute('data-ag-pulse-has-est');
@@ -2955,14 +3031,14 @@ module.exports = function installAgPulseInlineWidget() {
         text(`${name}-est-tok`,tok==null?'—':tok===0?(totTok!=null?`0 / ~${compact(totTok)}`:'0'):(totTok!=null?`~${compact(tok)} / ~${compact(totTok)}`:`~${compact(tok)}`));
         const tokEl=$(`${name}-est-tok`);
         if(tokEl)tokEl.title=tok!=null?`${count(tok)}${totTok!=null?' / '+count(totTok):''} tok${estW.calibrationSource==='prior-window'?' ('+t('estPrior')+')':''}`:'';
-      }else if(estW?.available){
+      }else if(estW?.available&&!estW.disabled){
         hidden($(`${name}-est-usd-row`),true);
         hidden($(`${name}-est-tok-row`),false);
         text(`${name}-est-tok`,t('estWaiting'));
       }else{
         hidden($(`${name}-est-usd-row`),true);hidden($(`${name}-est-tok-row`),true);
       }
-      const errNote=language.errorMessage(data.error)||(b?.disabled?t('disabledQuota'):!b?.available?t('noQuota'):'');
+      const errNote=language.errorMessage(data.error)||(b?.disabled?(estW?.blockedByWeekly?t('estWeeklyPausedSub'):t('disabledQuota')):!b?.available?t('noQuota'):'');
       const updNote=window==='weekly'&&!errNote&&data.quotaUpdatedAt?t('updated',{time:new Date(data.quotaUpdatedAt).toLocaleTimeString(language.language,{hour12:false})}):'';
       text(`${name}-note`,[composer?.kind==='subagent'&&window==='5h'?t('accountQuota'):'',errNote,updNote].filter(Boolean).join(' — '));
     }
@@ -2999,7 +3075,7 @@ module.exports = function installAgPulseInlineWidget() {
   function tick(){
     if(!root)return;
     updateLiveTiming();
-    for(const [window,name]of[['5h','five'],['weekly','week']]){const b=group?.windows?.[window];text(`${name}-timer`,timer(b?.resetAt,true));text(`${name}-countdown`,timer(b?.resetAt));if(b?.resetAt&&Date.parse(b.resetAt)<=Date.now()&&Date.now()-lastExpiredRefresh>30000){lastExpiredRefresh=Date.now();refresh(true);}}
+    for(const [window,name]of[['5h','five'],['weekly','week']]){const b=group?.windows?.[window];text(`${name}-timer`,timer(b?.resetAt,true));text(`${name}-countdown`,timer(b?.resetAt));if(b?.resetAt&&Date.parse(b.resetAt)<=Date.now()&&Date.now()-lastExpiredRefresh>10000){lastExpiredRefresh=Date.now();refresh(true);}}
   }
   function refreshBusy(busy){
     for(const button of root?.querySelectorAll('.refresh')||[]){
@@ -3075,20 +3151,20 @@ module.exports = function installAgPulseInlineWidget() {
   }
   const observer=new MutationObserver(records=>{
     const scope=composer?.box||composer?.row;
-    let touchesComposer=false;
-    const relevant=records.some(record=>{
+    let touchesComposer=false,layoutDirty=false,relevant=false;
+    for(const record of records){
       const tEl=record.target;
-      if(tEl===node||node?.contains(tEl))return false;
-      if(!touchesComposer&&scope&&(tEl===scope||scope.contains(tEl)))touchesComposer=true;
-      if(tEl instanceof Element&&(tEl.hasAttribute('data-ag-pulse-quota-ext')||tEl.closest('[data-ag-pulse-quota-ext]')))return false;
-      if(record.type==='attributes'&&['data-ag-pulse-usage-popup','data-ag-pulse-has-est','data-ag-pulse-quota-level'].includes(record.attributeName))return false;
-      return true;
-    });
-    if(touchesComposer)syncComposerBusy();
-    if(relevant){
-      scheduleLayout(true);
-      scheduleNativeUsageSync();
+      const hostEl=tEl?.nodeType===3?tEl.parentElement:tEl;
+      if(tEl===node||node?.contains(hostEl))continue;
+      if(!touchesComposer&&scope&&(tEl===scope||scope.contains(hostEl)))touchesComposer=true;
+      if(hostEl instanceof Element&&(hostEl.hasAttribute('data-ag-pulse-quota-ext')||hostEl.closest('[data-ag-pulse-quota-ext]')))continue;
+      if(record.type==='attributes'&&['data-ag-pulse-usage-popup','data-ag-pulse-has-est','data-ag-pulse-quota-level'].includes(record.attributeName))continue;
+      relevant=true;
+      if(!layoutDirty&&(!(hostEl instanceof Element&&hostEl.closest('[data-base-ui-portal]'))||(record.type==='childList'&&hostEl instanceof Element&&hostEl.hasAttribute('data-base-ui-portal'))))layoutDirty=true;
     }
+    if(touchesComposer)syncComposerBusy();
+    if(layoutDirty)scheduleLayout(true);
+    if(relevant)scheduleNativeUsageSync();
   });observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class','hidden','inert','disabled','title','data-cascade-id','data-testid','data-tooltip-id','aria-label','role','contenteditable','data-side']});
   const onKey=e=>{if(e.key==='Escape'){if(groupMenu)closeGroup();else hide();}}, onPointer=e=>{if(node&&!e.composedPath().includes(node))hide();};
   const onViewport=()=>{positionAnchorPill();scheduleLayout();scheduleNativeUsageSync();};
@@ -3106,7 +3182,7 @@ module.exports = function installAgPulseInlineWidget() {
   },100);
   const timerId=setInterval(()=>{mount();syncComposerBusy();fit();tick();position();syncNativeUsagePanel();if(conversationId()!==lastConversation){if(syncConversation())render();}else if(!switchTimer&&Date.now()-lastFetch>(document.hidden?10000:2200))refresh();},1000);
   window.__agPulseDispose=()=>{
-    disposed=true;requestEpoch++;pending=false;refreshRequest=null;clearTimeout(switchTimer);switchTimer=null;convoCache.clear();stopDensityMotion();densityFrame=null;densityProbe=null;
+    disposed=true;requestEpoch++;pending=false;refreshRequest=null;nativeQuotaForceQueued=false;nativeQuotaForceAt=0;clearTimeout(switchTimer);switchTimer=null;convoCache.clear();stopDensityMotion();densityFrame=null;densityProbe=null;
     cardAnim?.cancel();cardAnim=null;cardBodyAnim?.cancel();cardBodyAnim=null;miniAnim?.cancel();miniAnim=null;cancelWorkAnims();clearExitStage();
     clearInterval(timerId);clearInterval(sampleTimerId);clearInterval(liveTimerId);clearTimeout(hoverTimer);clearTimeout(openTimer);clearTimeout(layoutThrottleTimer);layoutThrottleTimer=null;if(layoutFrame!==null)cancelAnimationFrame(layoutFrame);observer.disconnect();resizeObserver?.disconnect();themeController?.dispose();preferences.dispose();hide({immediate:true});usageDashboard?.dispose();disposeNativeUsagePanel();node?.remove();
     document.removeEventListener('keydown',onKey);document.removeEventListener('pointerdown',onPointer);

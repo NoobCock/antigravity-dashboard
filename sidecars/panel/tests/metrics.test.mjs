@@ -54,6 +54,32 @@ test('account switch clears old quota before a new account fails to load', async
   assert.equal(store.quota[0].name,'A'); email = 'b@example.test'; broken = true;
   await assert.rejects(store.refreshQuota(true)); assert.equal(store.quota,null); assert.equal(store.quotaAt,0);
 });
+test('refreshQuota catches account switches and passed resets without waiting 60s', async () => {
+  let email = 'a@example.test', pct = 0.2, resetAt = new Date(Date.now() - 1000).toISOString(), quotaCalls = 0;
+  const client = { call: async name => {
+    if (name === 'GetUserStatus') return { userStatus: { email } };
+    quotaCalls++;
+    return { response: { groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: pct, resetTime: resetAt }] }] } };
+  }};
+  const store = new MetricsStore(client);
+  await store.refreshQuota(false);
+  assert.equal(quotaCalls, 1);
+  // Simulate 4.5s elapsed after expired resetAt -> refreshes without force=true
+  store.identityAt = Date.now() - 4500;
+  store.quotaAt = Date.now() - 4500;
+  pct = 0.98;
+  resetAt = new Date(Date.now() + 18000000).toISOString();
+  await store.refreshQuota(false);
+  assert.equal(quotaCalls, 2);
+  assert.equal(store.quota[0].windows['5h']?.remaining ?? store.quota[0].windows.weekly?.remaining, 0.98);
+  // Simulate 4.5s elapsed after account switch (even when resetAt is in future) -> clears & refreshes
+  email = 'b@example.test';
+  pct = 0.6;
+  store.identityAt = Date.now() - 4500;
+  await store.refreshQuota(false);
+  assert.equal(quotaCalls, 3);
+  assert.equal(store.quota[0].windows['5h']?.remaining ?? store.quota[0].windows.weekly?.remaining, 0.6);
+});
 test('RPC errors do not replace a cached quota with made-up percentages', async () => {
   const client = {discover:async()=>{throw new Error('offline');}};
   const store = new MetricsStore(client);store.quota=[{id:'saved'}];store.quotaAt=1000;

@@ -712,6 +712,144 @@ try{
       speed:{conversationId:conversation,counts:{},cache:null,context:null},
     },
   });
+  await check('native Usage popup trusts live DOM percentages on account-switch/reset mismatch and triggers forced sync',async page=>{
+    let forcedCount=0;
+    const staleQuota={
+      groups:[
+        {id:'gemini',name:'Gemini',windows:{'5h':{available:true,remaining:0,calibrated:true,remainingQuotaUsd:0,totalQuotaUsd:55.4,estimatedRemainingTokens:0,estimatedTotalTokens:50000000},weekly:{available:true,remaining:0.89,calibrated:true,remainingQuotaUsd:143,totalQuotaUsd:242,estimatedRemainingTokens:366800000,estimatedTotalTokens:412000000}}},
+        {id:'3p',name:'Claude / GPT',windows:{'5h':{available:true,remaining:1,calibrated:false},weekly:{available:true,remaining:0.50,calibrated:true,remainingQuotaUsd:11.8,totalQuotaUsd:23.7,estimatedRemainingTokens:24200000,estimatedTotalTokens:48400000}}},
+      ],
+    };
+    const freshQuota={
+      groups:[
+        {id:'gemini',name:'Gemini',windows:{'5h':{available:true,remaining:0.98,calibrated:true,remainingQuotaUsd:54.3,totalQuotaUsd:55.4,estimatedRemainingTokens:49000000,estimatedTotalTokens:50000000},weekly:{available:true,remaining:0.89,calibrated:true,remainingQuotaUsd:143,totalQuotaUsd:242,estimatedRemainingTokens:366800000,estimatedTotalTokens:412000000}}},
+        {id:'3p',name:'Claude / GPT',windows:{'5h':{available:true,remaining:1,calibrated:false},weekly:{available:true,remaining:0,calibrated:true,remainingQuotaUsd:0,totalQuotaUsd:23.7,estimatedRemainingTokens:0,estimatedTotalTokens:48400000}}},
+      ],
+    };
+    let useFresh=false;
+    await page.route('**/api/metrics*',async route=>{
+      const url=new URL(route.request().url());
+      if(url.searchParams.get('force')==='1')forcedCount++;
+      await route.fulfill({
+        status:200,contentType:'application/json',
+        body:JSON.stringify({connection:'live',groups:[],quotaEstimate:useFresh?freshQuota:staleQuota,speed:{conversationId:conversation,counts:{},cache:null,context:null}}),
+      });
+    });
+    await page.evaluate(()=>{
+      const portal=document.createElement('div');
+      portal.setAttribute('data-base-ui-portal','');
+      portal.innerHTML=`
+        <div role="menu" id="usage-menu" style="position:fixed;left:40px;top:40px;width:320px;height:300px;">
+          <div data-testid="model-quota-panel" class="flex flex-col min-h-0 select-none">
+            <div><span>Usage</span><span></span></div>
+            <div class="flex flex-col gap-1 min-h-0 overflow-y-auto custom-scrollbar">
+              <div role="group">
+                <div role="presentation">Gemini Models</div>
+                <div class="grid" id="row-gem-week"><span>Weekly limit</span><span><span>89% left</span><div></div></span><span class="col-span-2">Resets in 6d 2h</span></div>
+                <div class="grid" id="row-gem-5h"><span>5h limit</span><span><span>98% left</span><div></div></span><span class="col-span-2">Resets in 3h 30m</span></div>
+              </div>
+              <div role="group">
+                <div role="presentation">Claude and GPT models</div>
+                <div class="grid" id="row-3p-week"><span>Weekly limit</span><span><span>0% left</span><div></div></span><span class="col-span-2">Resets in 1d 10h</span></div>
+                <div class="grid" id="row-3p-5h"><span>5h limit</span><span><span>100% left</span><div></div></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.append(portal);
+    });
+    await page.locator('#usage-menu[data-ag-pulse-usage-popup="1"]').waitFor();
+    // Gemini 5h shows live 98% green bar instead of stale 0% critical bar/red text/zero USD
+    assert.equal(await page.locator('#row-gem-5h').getAttribute('data-ag-pulse-quota-level'),'ok');
+    assert.equal(await page.locator('#row-gem-5h .ag-rem-fill').evaluate(e=>e.style.width),'98%');
+    assert.equal(await page.locator('#row-gem-5h .ag-est-pending').count(),1);
+    assert.equal(await page.locator('#row-gem-5h').textContent().then(s=>s.includes('0 tok')),false);
+    // 3p Weekly shows live 0% critical empty bar instead of stale 50% green bar / 24.2M tok
+    assert.equal(await page.locator('#row-3p-week').getAttribute('data-ag-pulse-quota-level'),'critical');
+    assert.equal(await page.locator('#row-3p-week .ag-rem-fill').evaluate(e=>e.style.width),'0%');
+    assert.equal(await page.locator('#row-3p-week .ag-rem-track').getAttribute('data-empty'),'1');
+    assert.equal(await page.locator('#row-3p-week .ag-est-pending').count(),1);
+    assert.ok(forcedCount>=1,`Expected mismatch to trigger a forced refresh: forcedCount=${forcedCount}`);
+    // Once forced backend snapshot arrives with matching fresh estimates, badges calibrate
+    useFresh=true;
+    await page.locator('#row-gem-5h [data-ag-pulse-quota-ext="est"]').filter({hasText:/\$54\.3/}).waitFor({timeout:6000});
+    assert.match(await page.locator('#row-gem-5h [data-ag-pulse-quota-ext="est"]').textContent(),/\$54\.3.*49M tok/);
+    assert.match(await page.locator('#row-3p-week [data-ag-pulse-quota-ext="est"]').textContent(),/\$0.*0 tok/);
+  },{
+    realTimers:true,
+    initialMetrics:{
+      connection:'live',groups:[],
+      quotaEstimate:{
+        groups:[
+          {id:'gemini',name:'Gemini',windows:{'5h':{available:true,remaining:0,calibrated:true,remainingQuotaUsd:0,totalQuotaUsd:55.4,estimatedRemainingTokens:0,estimatedTotalTokens:50000000},weekly:{available:true,remaining:0.89,calibrated:true,remainingQuotaUsd:143,totalQuotaUsd:242,estimatedRemainingTokens:366800000,estimatedTotalTokens:412000000}}},
+          {id:'3p',name:'Claude / GPT',windows:{'5h':{available:true,remaining:1,calibrated:false},weekly:{available:true,remaining:0.50,calibrated:true,remainingQuotaUsd:11.8,totalQuotaUsd:23.7,estimatedRemainingTokens:24200000,estimatedTotalTokens:48400000}}},
+        ],
+      },
+      speed:{conversationId:conversation,counts:{},cache:null,context:null},
+    },
+  });
+  await check('exhausted weekly keeps disabled 5h card styled and truncated hour reset does not thrash',async page=>{
+    let forcedCalls=0;
+    const now=Date.now();
+    const quotaEstimate={
+      groups:[
+        {id:'gemini',name:'Gemini',windows:{
+          '5h':{available:true,remaining:0.94,calibrated:true,resetAt:new Date(now+2*3600000+45*60000).toISOString(),remainingQuotaUsd:636.6,totalQuotaUsd:678.8,estimatedRemainingTokens:1098000000,estimatedTotalTokens:1171000000},
+          weekly:{available:true,remaining:0.87,calibrated:true,resetAt:new Date(now+6*86400000+1*3600000+45*60000).toISOString(),remainingQuotaUsd:1103.6,totalQuotaUsd:1268.4,estimatedRemainingTokens:2814000000,estimatedTotalTokens:3234000000},
+        }},
+        {id:'3p',name:'Claude / GPT',windows:{
+          '5h':{available:true,disabled:true,blockedByWeekly:true,remaining:1,calibrated:false,resetAt:null},
+          weekly:{available:true,remaining:0,calibrated:true,resetAt:new Date(now+34*3600000+40*60000).toISOString(),remainingQuotaUsd:0,totalQuotaUsd:null,estimatedRemainingTokens:0,estimatedTotalTokens:null},
+        }},
+      ],
+    };
+    await page.route('**/api/metrics**',route=>{
+      const url=new URL(route.request().url());
+      if(url.searchParams.get('force')==='1')forcedCalls++;
+      return route.fulfill({contentType:'application/json',body:JSON.stringify({connection:'live',groups:[],quotaEstimate,speed:{conversationId:conversation,counts:{},cache:null,context:null}})});
+    });
+    await page.evaluate(()=>{
+      const portal=document.createElement('div');
+      portal.setAttribute('data-base-ui-portal','');
+      portal.innerHTML=`
+        <div role="menu" id="usage-menu" style="position:fixed;left:40px;top:40px;width:320px;height:300px;">
+          <div data-testid="model-quota-panel" class="flex flex-col min-h-0 select-none">
+            <div><span>Usage</span><span></span></div>
+            <div class="flex flex-col gap-1 min-h-0 overflow-y-auto custom-scrollbar">
+              <div role="group">
+                <div role="presentation">Gemini Models</div>
+                <div class="grid" id="row-gem-week"><span>Weekly limit</span><span><span>87% left</span><div></div></span><span class="col-span-2">Resets in 6d 1h</span></div>
+                <div class="grid" id="row-gem-5h"><span>5h limit</span><span><span>94% left</span><div></div></span><span class="col-span-2">Resets in 2h 45m</span></div>
+              </div>
+              <div role="group">
+                <div role="presentation">Claude and GPT models</div>
+                <div class="grid" id="row-3p-week"><span>Weekly limit</span><span><span>0% left</span><div></div></span><span class="col-span-2">Resets in 1d 10h</span></div>
+                <div class="grid" id="row-3p-5h"><span>5h limit</span><span><span>100% left</span><div></div></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.append(portal);
+    });
+    await page.locator('#usage-menu[data-ag-pulse-usage-popup="1"]').waitFor();
+    // 5h disabled by weekly stays cleanly styled as a card rather than dropping out of grid
+    assert.equal(await page.locator('#row-3p-5h').getAttribute('data-ag-pulse-has-est'),'1');
+    assert.equal(await page.locator('#row-3p-5h').getAttribute('data-ag-pulse-quota-level'),'disabled');
+    assert.equal(await page.locator('#row-3p-5h .ag-rem-fill').getAttribute('data-level'),'disabled');
+    assert.equal(await page.locator('#row-3p-5h [data-ag-pulse-quota-ext="est"]').textContent(),'Weekly limit hit');
+    // Gemini Weekly truncated "6d 1h" within 45m must not flip to Pending or loop forced refreshes
+    assert.match(await page.locator('#row-gem-week [data-ag-pulse-quota-ext="est"]').textContent(),/\$1104/);
+    await page.waitForTimeout(3000);
+    assert.ok(forcedCalls<=1,`Expected only initial open force refresh, got forcedCalls=${forcedCalls}`);
+    // CharacterData updates inside popup still re-sync live percentages cleanly
+    await page.evaluate(()=>{
+      const span=document.querySelector('#row-gem-5h > :nth-child(2) > span:first-child');
+      if(span?.firstChild)span.firstChild.nodeValue='80% left';
+    });
+    await page.waitForFunction(()=>document.querySelector('#row-gem-5h .ag-rem-fill')?.style.width==='80%');
+  },{realTimers:true});
   await check('detachment with native browser timers has no popover exception',async page=>{
     // Same reproducer that failed on PR c8a26a4, without a mocked clock.
     await chip(page,'speed').hover();await page.evaluate(()=>document.querySelector('.rounded-composer').remove());

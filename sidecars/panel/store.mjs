@@ -22,7 +22,9 @@ export class MetricsStore {
   constructor(client = new AntigravityClient(), { history = new SessionHistory(), onTrajectory = null } = {}) { this.client = client; this.history = history; this.onTrajectory=onTrajectory; }
   quota = null;
   quotaAt = 0;
+  identityAt = 0;
   quotaPending = null;
+  quotaPendingForce = false;
   identity = null;
   serverPid = null;
   summaries = [];
@@ -50,21 +52,32 @@ export class MetricsStore {
   }
 
   async refreshQuota(force = false) {
-    if (!force && this.quota && Date.now() - this.quotaAt < 60000) return;
-    if (this.quotaPending) return this.quotaPending;
+    const now = Date.now();
+    const hasPassedReset = Array.isArray(this.quota) && this.quota.some(g => Object.values(g.windows || {}).some(w => w?.available && w.resetAt && Date.parse(w.resetAt) <= now));
+    const quotaFresh = Boolean(this.quota && now - this.quotaAt < (hasPassedReset ? 4000 : 15000));
+    if (!force && quotaFresh && now - this.identityAt < 4000) return;
     const epoch = this.epoch;
+    if (this.quotaPending) {
+      if (!force || this.quotaPendingForce) return this.quotaPending;
+      await this.quotaPending.catch(() => {});
+      if (epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
+    }
+    this.quotaPendingForce = Boolean(force);
     this.quotaPending = (async () => {
       const user = await this.client.call('GetUserStatus');
       if (epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
+      this.identityAt = Date.now();
       const email = user.userStatus?.email;
       const identity = email ? createHash('sha256').update(email).digest('hex') : null;
-      if (identity !== this.identity) { this.client.resetTrajectories?.(); this.quota = null; this.quotaAt = 0; this.sessions.clear(); this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); }
+      const identityChanged = identity !== this.identity;
+      if (identityChanged) { this.client.resetTrajectories?.(); this.quota = null; this.quotaAt = 0; this.sessions.clear(); this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); }
       this.identity = identity;
+      if (!force && quotaFresh && !identityChanged) return;
       const response = await this.client.call('RetrieveUserQuotaSummary');
       if (epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
       this.quota = quotaMetrics(response);
       this.quotaAt = Date.now();
-    })().finally(() => { this.quotaPending = null; });
+    })().finally(() => { this.quotaPending = null; this.quotaPendingForce = false; });
     return this.quotaPending;
   }
 
@@ -217,7 +230,7 @@ export class MetricsStore {
     try {
       const server = await this.client.discover();
       if (server.pid !== this.serverPid) {
-        this.epoch++; this.quota = null; this.quotaAt = 0; this.sessions.clear(); this.identity = null; this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); this.serverPid = server.pid;
+        this.epoch++; this.quota = null; this.quotaAt = 0; this.identityAt = 0; this.sessions.clear(); this.identity = null; this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); this.serverPid = server.pid;
       }
       try { await this.refreshQuota(force); }
       catch (e) { connection = this.quota ? 'stale' : 'offline'; error = e.message; }

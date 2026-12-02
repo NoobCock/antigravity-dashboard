@@ -468,3 +468,34 @@ test('usage-ui and inline-widget compile cleanly with custom period and quota es
   assert.ok(usageSrc.includes('est-price-editor'));
   assert.ok(inlineSrc.includes('est-tok-row'));
 });
+
+test('QuotaEstimator preserves disabled 5h window metadata when weekly quota is exhausted', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ag-quota-disabled-5h-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const estimator = new QuotaEstimator(dir);
+  const now = Date.UTC(2026, 11, 2, 4, 30, 0);
+  const resetWeekly = new Date(now + 34 * 3600 * 1000).toISOString();
+  const res = await estimator.estimate({
+    scope: scope('exhausted-weekly@example.test'),
+    groups: [{
+      id: '3p',
+      name: 'Claude and GPT models',
+      windows: {
+        '5h': { available: true, remaining: 1, resetAt: null, disabled: true },
+        weekly: { available: true, remaining: 0, resetAt: resetWeekly, disabled: false },
+      },
+    }],
+    records: [],
+    now,
+  });
+  const w5 = res.groups[0].windows['5h'];
+  assert.equal(w5.available, true);
+  assert.equal(w5.disabled, true);
+  assert.equal(w5.blockedByWeekly, true);
+  assert.equal(w5.reason, 'weekly-exhausted');
+  assert.equal(w5.remaining, 1);
+  assert.equal(w5.estimatedRemainingTokens, 0);
+  assert.equal(res.groups[0].windows.weekly.remaining, 0);
+  assert.equal(res.groups[0].windows.weekly.estimatedRemainingTokens, 0);
+  await estimator.writeQueue;
+});

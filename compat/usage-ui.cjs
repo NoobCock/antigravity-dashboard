@@ -2336,6 +2336,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     const singleRate=chosenModel?(simMode==='actual'?chosenModel.blendedCostPer1M:simulatedRate(chosenModel.pricing,chosenModel.shares,singleHit)):null;
     const badgeInfo=(wd,useDelta)=>{
       if(!wd?.available)return [w('不可用','N/A'),''];
+      if(wd.disabled)return [wd.blockedByWeekly?w('周已耗尽','Weekly 0%'):w('已暂停','Paused'),'low'];
       if(useDelta){
         const c=wd.delta.confidence;
         return [w('增量','Delta'),c==='high'?'high':c==='low'?'low':''];
@@ -2415,6 +2416,9 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
         primary.append(document.createTextNode(estTokens===null?'—':estTokens===0?'0':'~'+compact(estTokens)),node('span','unit',unitLabel));
         if(estTokens!==null)primary.title=totalTokensEst!=null?`${full(estTokens)} / ${full(totalTokensEst)} Token`:full(estTokens)+' Token';
         sub.title=[...sub.children].map(n=>n.textContent).join(' | ')||sub.textContent;
+      }else if(wd?.disabled){
+        primary.textContent=wd.blockedByWeekly?'0':'—';
+        sub.textContent=wd.blockedByWeekly?w('周额度已耗尽，5h 暂不适用','Weekly exhausted; 5h paused'):w('当前窗口未启用','Window disabled');
       }else{
         primary.textContent='—';
         sub.textContent=w('暂无窗口消耗','No usage in window');
@@ -2522,7 +2526,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
   }
   function sinceLastResetMetric(data){
     const groups=data?.quotaEstimate?.groups||[];
-    const pick=key=>groups.filter(g=>g?.windows?.[key]?.available&&typeof g.windows[key].usedTokens==='number');
+    const pick=key=>groups.filter(g=>g?.windows?.[key]?.available&&!g.windows[key].disabled&&typeof g.windows[key].usedTokens==='number');
     let key='weekly',active=pick('weekly');
     if(!active.length){key='5h';active=pick('5h');}
     if(!active.length)return {total:null,costUsd:null,stamp:null,title:''};
