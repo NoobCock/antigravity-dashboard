@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0 — 2026-12-02
+
+- Add a floating live progress anchor pill beside arbitrary CSS-shimmer host activity labels that hides cleanly under native popups/menus and opens a dedicated Live work details inspector card (`#live-work-card`) showing turn elapsed time, live state, request/tool counters, failure diagnostics, and auto-scrolling step trace.
+- Switch average throughput accounting to end-to-end Working TPS while fixing first-token wait (TTFT), pre-viewable thinking duration, buffered tool call, `PENDING` tool, and `modifiedResponse` stream attribution, plus category matching for `read_file` and other host tools.
+- Upgrade the bottom Speed chip with a whole-second stopwatch animation and smooth morph transitions during first-token waits, aligned typography/icon spacing, upward-expanding `Working details`, and collapsible/auto-scrolling `Live turn activity` inside the details panel while removing pulsing dots and the redundant `Decode` tag.
+- Improve trajectory parser/reader retention budgets and frame-charge accounting for 32K+ step conversations alongside prefix-specificity model matching, safe updater ordering, and tooltip layout refinements.
+
 ## 0.11.0 — 2026-11-30
 
 - Add privacy-preserving per-project token usage tracking, historical metadata backfill, a dedicated `Projects` tab, and per-day/week project breakdowns below the Activity heatmap.
