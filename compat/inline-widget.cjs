@@ -1074,26 +1074,26 @@ module.exports = function installAgPulseInlineWidget() {
           <div class="metric-cell"><span class="cell-label" data-i18n="tpsLastSession">${t('tpsLastSession')}</span><strong id="tps-last-avg">—</strong></div>
         </div>
         <div class="work-section" id="work-section" data-stage="">
-          <div class="work-trace-box work-trace-collapsible" id="work-trace-box" hidden>
-            <button type="button" class="work-trace-toggle" id="work-trace-toggle" aria-expanded="${traceExpanded}" aria-controls="work-trace-panel">
-              <span class="work-trace-left"><span data-i18n="workTraceTitle">${t('workTraceTitle')}</span></span>
-              <span class="work-trace-right"><span class="work-prev-fail" id="work-prev-fail" hidden></span><svg class="work-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.2 8 9.8l3.5-3.6"/></svg></span>
-            </button>
-            <div class="work-trace-panel" id="work-trace-panel" data-open="${traceExpanded}" aria-hidden="${!traceExpanded}">
-              <div class="work-trace-panel-inner" id="work-trace-panel-inner">
-                <div class="work-trace-list" id="work-trace-list"></div>
-              </div>
-            </div>
-          </div>
           <div class="work-panel" id="work-panel" data-open="${workExpanded}" aria-hidden="${!workExpanded}">
             <div class="work-panel-inner" id="work-panel-inner">
+              <div class="work-trace-box work-trace-collapsible" id="work-trace-box" hidden>
+                <button type="button" class="work-trace-toggle" id="work-trace-toggle" aria-expanded="${traceExpanded}" aria-controls="work-trace-panel">
+                  <span class="work-trace-left"><span data-i18n="workTraceTitle">${t('workTraceTitle')}</span></span>
+                  <span class="work-trace-right"><span class="work-prev-fail" id="work-prev-fail" hidden></span><svg class="work-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.2 8 9.8l3.5-3.6"/></svg></span>
+                </button>
+                <div class="work-trace-panel" id="work-trace-panel" data-open="${traceExpanded}" aria-hidden="${!traceExpanded}">
+                  <div class="work-trace-panel-inner" id="work-trace-panel-inner">
+                    <div class="work-trace-list" id="work-trace-list"></div>
+                  </div>
+                </div>
+              </div>
               <div class="work-rows" id="work-rows"></div>
               <div class="seg-track work-track" id="work-track"></div>
             </div>
           </div>
           <button type="button" class="work-toggle" id="work-toggle" aria-expanded="${workExpanded}" aria-controls="work-panel">
             <span class="work-toggle-left"><span class="work-stage" id="work-stage" data-i18n="workDetails">${t('workDetails')}</span></span>
-            <span class="work-toggle-right"><span class="work-decode" id="work-decode-tag"></span><svg class="work-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 9.8 8 6.2l3.5 3.6"/></svg></span>
+            <span class="work-toggle-right"><svg class="work-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 9.8 8 6.2l3.5 3.6"/></svg></span>
           </button>
         </div>
         <p class="footnote" id="rate-note"></p>
@@ -1211,7 +1211,6 @@ module.exports = function installAgPulseInlineWidget() {
       .work-toggle-left{display:flex;align-items:center;gap:5px;min-width:0;flex:1}
       .work-stage{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
       .work-toggle-right{display:flex;align-items:center;gap:5px;flex:none;color:var(--pulse-muted);font-variant-numeric:tabular-nums}
-      .work-decode{font-size:9px;white-space:nowrap}
       .work-chevron{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;transition:transform 210ms cubic-bezier(.22,1,.36,1)}
       .work-toggle[aria-expanded="true"] .work-chevron,.work-trace-toggle[aria-expanded="true"] .work-chevron{transform:rotate(180deg)}
       .work-section[data-stage="retry"] .work-stage{color:var(--pulse-warning);font-weight:600}
@@ -1990,10 +1989,11 @@ module.exports = function installAgPulseInlineWidget() {
       if(anchorTxtEl.textContent!==nextAnchor)anchorTxtEl.textContent=nextAnchor;
     }
     positionAnchorPill();
+    if((!workExpanded&&!workPanelAnim)||!track||!rowsEl)return;
     const traceBox=$('work-trace-box'),prevFailEl=$('work-prev-fail'),traceList=$('work-trace-list');
     const pf=speed?.previousFailure;
     const traceItems=Array.isArray(speed?.recentTrace)?speed.recentTrace:[];
-    const showTraceBox=Boolean(traceBox&&(traceItems.length||pf)&&(liveStage||pf||workExpanded||traceItems.some(it=>it.status!=='done')));
+    const showTraceBox=Boolean(traceBox&&(traceItems.length||pf)&&(liveStage||pf||workExpanded||workPanelAnim||traceItems.some(it=>it.status!=='done')));
     if(traceBox){
       hidden(traceBox,!showTraceBox);
       if(showTraceBox){
@@ -2005,10 +2005,6 @@ module.exports = function installAgPulseInlineWidget() {
         if(traceList&&(traceExpanded||tracePanelAnim))renderTraceList(traceList,traceItems,now,{rich:false});
       }
     }
-    const streamAvg=effectiveStreamAvgTps(speed);
-    const decodeRef=(running&&typeof streamState.liveDecodeTps==='number'&&Number.isFinite(streamState.liveDecodeTps)&&streamState.liveDecodeTps>0)?streamState.liveDecodeTps:streamAvg;
-    text('work-decode-tag',decodeRef!==null?t('workDecodeTag',{value:rate(decodeRef)}):(speed?.workingSeconds>0?shortElapsed(speed.workingSeconds):''));
-    if((!workExpanded&&!workPanelAnim)||!track||!rowsEl)return;
     const lw=liveWorkingMetrics(speed,now);
     const rawPhases=Array.isArray(speed?.workBreakdown?.phases)?speed.workBreakdown.phases:[];
     const byId=new Map(rawPhases.map(p=>[p.id,{id:p.id,count:p.count||0,seconds:p.seconds||0,active:false}]));
@@ -2130,6 +2126,10 @@ module.exports = function installAgPulseInlineWidget() {
     };
     anim.oncancel=()=>{if(getAnim()===anim)setAnim(null);};
   }
+  function snapTraceBottom(){
+    const tl=$('work-trace-list');
+    if(tl){tl._stickBottom=true;tl.scrollTop=tl.scrollHeight;}
+  }
   function setWorkPanelState(open,{immediate=false}={}){
     workExpanded=Boolean(open);
     localSet('ag-pulse-work-open',workExpanded?'1':'0');
@@ -2137,16 +2137,18 @@ module.exports = function installAgPulseInlineWidget() {
       toggle:$('work-toggle'),panel:$('work-panel'),inner:$('work-panel-inner'),
       getAnim:()=>workPanelAnim,setAnim:a=>{workPanelAnim=a;},
       open:workExpanded,immediate,
-      onBeforeMeasure:isOpen=>{if(!isOpen)setWorkHoverPhase('');renderWorkBreakdown();}
+      onBeforeMeasure:isOpen=>{
+        if(!isOpen)setWorkHoverPhase('');
+        else if(traceExpanded){const tl=$('work-trace-list');if(tl)tl._stickBottom=true;}
+        renderWorkBreakdown();
+        if(isOpen&&traceExpanded)snapTraceBottom();
+      },
+      onFinish:isOpen=>{if(isOpen&&traceExpanded)snapTraceBottom();}
     });
   }
   function setTracePanelState(open,{immediate=false}={}){
     traceExpanded=Boolean(open);
     localSet('ag-pulse-trace-open',traceExpanded?'1':'0');
-    const snapBottom=()=>{
-      const tl=$('work-trace-list');
-      if(tl){tl._stickBottom=true;tl.scrollTop=tl.scrollHeight;}
-    };
     setCollapsiblePanel({
       toggle:$('work-trace-toggle'),panel:$('work-trace-panel'),inner:$('work-trace-panel-inner'),
       getAnim:()=>tracePanelAnim,setAnim:a=>{tracePanelAnim=a;},
@@ -2154,9 +2156,9 @@ module.exports = function installAgPulseInlineWidget() {
       onBeforeMeasure:isOpen=>{
         if(isOpen){const tl=$('work-trace-list');if(tl)tl._stickBottom=true;}
         renderWorkBreakdown();
-        if(isOpen)snapBottom();
+        if(isOpen)snapTraceBottom();
       },
-      onFinish:isOpen=>{if(isOpen)snapBottom();}
+      onFinish:isOpen=>{if(isOpen)snapTraceBottom();}
     });
   }
   function resetStreamState(cid=null,reqs=-1,histSig=''){

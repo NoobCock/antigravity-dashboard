@@ -314,7 +314,7 @@ try{
     await page.clock.runFor(3000);
     assert.equal(await host(page).locator('#work-section').getAttribute('data-stage'),'retry');
     assert.match(await host(page).locator('#work-stage').textContent(),/Retry #3/);
-    assert.match(await host(page).locator('#work-decode-tag').textContent(),/Decode 160\.0/);
+    assert.equal(await host(page).locator('#work-decode-tag').count(),0);
     const heroVal=parseFloat(await host(page).locator('#speed-hero-tps').textContent());
     assert.ok(heroVal>10&&heroVal<30,`Hero TPS must reflect end-to-end Working TPS (<30), not 160.0 decode: got ${heroVal}`);
     await host(page).locator('#work-toggle').click();
@@ -376,25 +376,33 @@ try{
       },
     },
   });
-  await check('Live turn activity inside speed card collapses/expands smoothly and stays scrolled to bottom',async page=>{
+  await check('Live turn activity belongs to Working details collapse target and supports inner toggle',async page=>{
     await chip(page,'speed').click();
     await card(page,'speed').waitFor();
     await host(page).locator('#speed-card:not([data-animating])').waitFor();
+    assert.equal(await host(page).locator('#work-decode-tag').count(),0);
+    // When Working details is collapsed, Live turn activity is collapsed along with it
+    await host(page).locator('#work-panel[data-open="false"]').waitFor({state:'attached'});
+    const workCollapsedBox=await host(page).locator('#work-panel').boundingBox();
+    assert.ok(!workCollapsedBox||workCollapsedBox.height<1,`Expected collapsed Working details height 0, got ${workCollapsedBox?.height}`);
+    // Expanding Working details expands both Live turn activity and phase breakdown
+    await host(page).locator('#work-toggle').click();
+    await host(page).locator('#work-panel[data-open="true"]').waitFor();
     await host(page).locator('#work-trace-box:not([hidden])').waitFor();
     await host(page).locator('#work-trace-panel[data-open="true"]').waitFor();
-    await page.waitForTimeout(80);
+    await page.waitForTimeout(300);
     const traceOpenBox=await host(page).locator('#work-trace-panel').boundingBox();
     assert.ok(traceOpenBox&&traceOpenBox.height>40,`Expected expanded Live turn activity panel height > 40, got ${traceOpenBox?.height}`);
     const scrollOpen=await host(page).locator('#work-trace-list').evaluate(el=>({top:el.scrollTop,max:el.scrollHeight-el.clientHeight}));
     assert.ok(scrollOpen.max>10&&Math.abs(scrollOpen.top-scrollOpen.max)<=2,`Expected Live turn activity list auto-scrolled to bottom on open: ${JSON.stringify(scrollOpen)}`);
+    // Inner Live turn activity toggle still collapses/expands cleanly while Working details stays open
     await host(page).locator('#work-trace-toggle').click();
     await page.waitForTimeout(60);
-    // Interrupt mid-collapse and re-expand cleanly
     await host(page).locator('#work-trace-toggle').click();
     await page.waitForTimeout(300);
     assert.equal(await host(page).locator('#work-trace-toggle').getAttribute('aria-expanded'),'true');
     await host(page).locator('#work-trace-toggle').click();
-    await host(page).locator('#work-trace-panel[data-open="false"]').waitFor();
+    await host(page).locator('#work-trace-panel[data-open="false"]').waitFor({state:'attached'});
     await page.waitForTimeout(300);
     const traceClosedBox=await host(page).locator('#work-trace-panel').boundingBox();
     assert.ok(!traceClosedBox||traceClosedBox.height<1,`Collapsed Live turn activity panel must settle to 0 height: got ${traceClosedBox?.height}`);
@@ -406,6 +414,12 @@ try{
     assert.ok(traceReopenBox&&traceReopenBox.height>40,`Re-expanded Live turn activity height must restore: got ${traceReopenBox?.height}`);
     const scrollReopen=await host(page).locator('#work-trace-list').evaluate(el=>({top:el.scrollTop,max:el.scrollHeight-el.clientHeight}));
     assert.ok(Math.abs(scrollReopen.top-scrollReopen.max)<=2,`Expected Live turn activity list auto-scrolled to bottom on re-expand: ${JSON.stringify(scrollReopen)}`);
+    // Collapsing Working details collapses both Live turn activity and phase breakdown together
+    await host(page).locator('#work-toggle').click();
+    await host(page).locator('#work-panel[data-open="false"]').waitFor({state:'attached'});
+    await page.waitForTimeout(300);
+    const workReclosedBox=await host(page).locator('#work-panel').boundingBox();
+    assert.ok(!workReclosedBox||workReclosedBox.height<1,`Re-collapsed Working details must collapse Live turn activity too: got ${workReclosedBox?.height}`);
   },{
     realTimers:true,
     initialMetrics:{
@@ -493,11 +507,11 @@ try{
     await chip(page,'speed').click();
     await card(page,'speed').waitFor();
     await host(page).locator('#speed-card:not([data-animating])').waitFor();
-    await host(page).locator('#work-trace-box:not([hidden])').waitFor();
-    await host(page).locator('#work-trace-toggle').waitFor();
     await host(page).locator('#work-toggle').waitFor();
     await host(page).locator('#work-toggle').click();
     await host(page).locator('#work-panel[data-open="true"]').waitFor();
+    await host(page).locator('#work-trace-box:not([hidden])').waitFor();
+    await host(page).locator('#work-trace-toggle').waitFor();
     await page.mouse.click(10,700);
     await page.clock.runFor(200);
 
