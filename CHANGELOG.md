@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 — 2026-12-03
+
+- Add a quota baseline recalibration action (`QuotaEstimator.recalibrate`) with inline confirmation prompts in both the Estimate tab and the native `Usage` popup so family-shared accounts can reset quota estimation baselines across all active windows (`Gemini` and `Claude / GPT`, `5h` and `weekly`).
+- Normalize multi-model quota estimation to a stable baseline USD pool via model quota weights (`0.5` for `Gemini 4 Neon` and `Gemini 4 Hydrogen`, `1.0` for `Gemini 4 Carbon`, `Gemini 4 Argon`, `Claude`, and `GPT`), preserve pre-Dec-2026 scheduled pricing when live Google pricing drops expired tiers, and isolate sibling-account conversation rows in `UsageLedger` and `QuotaEstimator`.
+- Fix disabled `5h` window handling when the `weekly` quota is exhausted (`0% left`) and trust live DOM percentages in the native `Usage` popup when backend snapshots lag right after an account switch or window reset.
+- Refactor the floating Working anchor pill (`#live-anchor-pill`) to track via `requestAnimationFrame` and device-pixel-snapped `translate3d` transforms with cached target text offsets and scroll-decoupled composer layout checks.
+
 ## 0.12.1 — 2026-12-02
 
 - Fix native `Usage` popup detection and quota-bar/estimate injection on Antigravity 2.37.0 when low remaining quota (<= 20%) renders the `[data-testid="model-quota-plan-footer"]` upgrade banner (`role="menuitem"`), while continuing to exclude Model selector menus.
