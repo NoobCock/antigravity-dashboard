@@ -1,8 +1,21 @@
 name: Official host resources
 on:
   push:
+    branches: ['**']
+    paths:
+      - 'compat/platform.mjs'
+      - 'sidecars/panel/sdk.mjs'
+      - 'tools/check-host-resources.mjs'
   pull_request:
+    paths:
+      - 'compat/platform.mjs'
+      - 'sidecars/panel/sdk.mjs'
+      - 'tools/check-host-resources.mjs'
+  workflow_dispatch:
   workflow_call:
+concurrency:
+  group: host-resources-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
