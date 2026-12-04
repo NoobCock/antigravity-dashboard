@@ -2604,7 +2604,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     optWrap._open=visible;
     if(visible){
       optWrap.hidden=false;
-      const targetH=Math.max(20,optRow.offsetHeight||22);
+      const targetH=Math.max(20,optWrap.scrollHeight||optRow.offsetHeight||22);
       const startH=liveH>0.5?liveH:0;
       const startOp=liveH>0.5?liveOp:0;
       const anim=optWrap.animate([
@@ -2617,12 +2617,13 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     }else{
       const startH=liveH>0.5?liveH:Math.max(20,optWrap.offsetHeight||22);
       const startOp=liveH>0.5?liveOp:1;
+      // hold 0px until onfinish flips hidden=true, otherwise WAAPI flashes 22px for 1 frame on Linux/macOS timers
       const anim=optWrap.animate([
         {height:`${startH.toFixed(2)}px`,opacity:startOp},
         {height:'0px',opacity:0},
-      ],{duration:195,easing:MOTION_EASE});
+      ],{duration:195,easing:MOTION_EASE,fill:'forwards'});
       optWrap._anim=anim;
-      anim.onfinish=()=>{if(optWrap._anim===anim){optWrap._anim=null;optWrap.hidden=true;}};
+      anim.onfinish=()=>{if(optWrap._anim===anim){optWrap._anim=null;optWrap.hidden=true;anim.cancel();}};
       anim.oncancel=()=>{if(optWrap._anim===anim)optWrap._anim=null;};
     }
   }
