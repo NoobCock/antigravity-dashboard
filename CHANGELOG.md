@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.1 — 2026-12-04
+
+- Add directional text and whole-number rolling transitions on the `Estimate` tab when switching `Basis` (`Mix` / `Single`) and `Mode` (`Window` / `Delta`), with smooth flexbox height transitions for the collapsible `Since` row.
+- Mount and maintain independent inline session status bars across all visible conversation and subagent composers simultaneously without requiring cursor focus, using per-slot request isolation.
+- Attribute all subagent token usage (including unopened background subagents, `branch`/`share` worktrees, and nested subagents) to their root conversation's project in `UsageLedger`.
+- Fix local backend discovery getting stuck on `Waiting for local Antigravity interface` under Winsock LSP / Proxifier environments where socket `OwningProcess` tables appear empty, add Traditional Chinese `聆聽` netstat parsing, and bundle `diagnose.ps1` for local connection troubleshooting.
+- Merge `host-resources` checks into the `verify` CI matrix and skip duplicate branch/tag workflow runs.
+
 ## 0.13.0 — 2026-12-03
 
 - Add a quota baseline recalibration action (`QuotaEstimator.recalibrate`) with inline confirmation prompts in both the Estimate tab and the native `Usage` popup so family-shared accounts can reset quota estimation baselines across all active windows (`Gemini` and `Claude / GPT`, `5h` and `weekly`).
