@@ -101,21 +101,25 @@ function rendererBridge(binding) {
   if (window !== window.top) return;
   if (window.__agPulseRuntimeBridge && window.__agPulseRuntimeHost) return;
   window.__agPulseRuntimeBridge?.dispose();
-  const pending = new Map(); let sequence = 0, activeMetricsId = 0;
+  const pending = new Map(), activeMetricsIds = new Map(); let sequence = 0;
   const empty = () => ({ connection: 'offline', error: '等待 Antigravity Dashboard 重新连接', speed: null, groups: [], enabled: false });
   const busy = () => ({ connection: 'stale', error: '等待 Antigravity Dashboard 重新连接', speed: null, groups: [] });
+  const metricsSlot = input => Number.isInteger(input?.slot) && input.slot >= 0 && input.slot < 16 ? String(input.slot) : '0';
+  const clearMetricSlot = (slot, id) => { if (slot && activeMetricsIds.get(slot) === id) activeMetricsIds.delete(slot); };
   const call = (type, input) => new Promise(resolve => {
-    if (type === 'metrics' && activeMetricsId && pending.has(activeMetricsId)) {
-      const prev = pending.get(activeMetricsId);
-      clearTimeout(prev.timer); pending.delete(activeMetricsId); activeMetricsId = 0;
+    const slot = type === 'metrics' ? metricsSlot(input) : '';
+    const prevId = slot ? activeMetricsIds.get(slot) : 0;
+    if (prevId && pending.has(prevId)) {
+      const prev = pending.get(prevId);
+      clearTimeout(prev.timer); pending.delete(prevId); activeMetricsIds.delete(slot);
       prev.resolve({ superseded: true });
     }
-    if (pending.size >= 16) { resolve(type === 'metrics' ? busy() : empty()); return; }
+    if (pending.size >= 32) { resolve(type === 'metrics' ? busy() : empty()); return; }
     const id = ++sequence;
-    if (type === 'metrics') activeMetricsId = id;
-    const timer = setTimeout(() => { pending.delete(id); if (activeMetricsId === id) activeMetricsId = 0; resolve(type === 'metrics' ? busy() : empty()); }, 15000);
-    pending.set(id, { resolve, timer, type });
-    try { window[binding](JSON.stringify({ id, type, input })); } catch { clearTimeout(timer); pending.delete(id); if (activeMetricsId === id) activeMetricsId = 0; resolve(empty()); }
+    if (slot) activeMetricsIds.set(slot, id);
+    const timer = setTimeout(() => { pending.delete(id); clearMetricSlot(slot, id); resolve(type === 'metrics' ? busy() : empty()); }, 15000);
+    pending.set(id, { resolve, timer, type, slot });
+    try { window[binding](JSON.stringify({ id, type, input })); } catch { clearTimeout(timer); pending.delete(id); clearMetricSlot(slot, id); resolve(empty()); }
   });
   const host = {
     getMetrics: input => call('metrics', input),
@@ -130,9 +134,9 @@ function rendererBridge(binding) {
   };
   window.__agPulseRuntimeBridge = {
     binding,
-    resolve(id, result) { const item = pending.get(id); if (!item) return; clearTimeout(item.timer); pending.delete(id); if (activeMetricsId === id) activeMetricsId = 0; item.resolve(result); },
-    reconnect() { activeMetricsId = 0; for(const item of pending.values()){clearTimeout(item.timer);item.resolve({connection:'offline',error:'等待 Antigravity Dashboard 重新连接',speed:null,groups:[]});}pending.clear(); },
-    dispose() { activeMetricsId = 0; for (const item of pending.values()) { clearTimeout(item.timer); item.resolve(empty()); } pending.clear(); delete window.__agPulseRuntimeBridge; delete window.__agPulseRuntimeHost; },
+    resolve(id, result) { const item = pending.get(id); if (!item) return; clearTimeout(item.timer); pending.delete(id); clearMetricSlot(item.slot, id); item.resolve(result); },
+    reconnect() { activeMetricsIds.clear(); for(const item of pending.values()){clearTimeout(item.timer);item.resolve({connection:'offline',error:'等待 Antigravity Dashboard 重新连接',speed:null,groups:[]});}pending.clear(); },
+    dispose() { activeMetricsIds.clear(); for (const item of pending.values()) { clearTimeout(item.timer); item.resolve(empty()); } pending.clear(); delete window.__agPulseRuntimeBridge; delete window.__agPulseRuntimeHost; },
   };
   window.__agPulseRuntimeHost = host;
   if (!window.agPulseHost) window.agPulseHost = host;
@@ -199,13 +203,14 @@ export class RuntimeUi {
     let input;
     try { input = JSON.parse(p.payload); if (!Number.isSafeInteger(input.id) || input.id < 1) return; } catch { return; }
     const isMetrics = input.type === 'metrics';
-    if ((!isMetrics && connection.inflight >= 8) || connection.inflight >= 24) return;
-    let metricsController = null;
+    if ((!isMetrics && connection.inflight >= 8) || connection.inflight >= 32) return;
+    let metricsController = null, metricSlot = '';
     if (isMetrics) {
-      connection.metricsAbort?.abort();
+      metricSlot = Number.isInteger(input.input?.slot) && input.input.slot >= 0 && input.input.slot < 16 ? String(input.input.slot) : '0';
+      connection.metricsAborts.get(metricSlot)?.abort();
       metricsController = new AbortController();
-      connection.metricsAbort = metricsController;
-      connection.latestMetricsId = input.id;
+      connection.metricsAborts.set(metricSlot, metricsController);
+      connection.latestMetricsIds.set(metricSlot, input.id);
     }
     connection.inflight++;
     try {
@@ -246,18 +251,18 @@ export class RuntimeUi {
       else if (input.type === 'diagnostic' && ['boot', 'mounted', 'mount-error'].includes(input.input?.stage)) {
         if (input.input.stage === 'mounted' && input.input.editorFound && input.input.composerFound) connection.mounted = true;
       } else return;
-      if (isMetrics && input.id !== connection.latestMetricsId) return;
+      if (isMetrics && input.id !== connection.latestMetricsIds.get(metricSlot)) return;
       if (JSON.stringify(result).length > 1048576) result = offline('Metrics response too large');
       if(this.stopping||!await this.owns())return;
       await connection.command('Runtime.evaluate', { expression: this.rendererGuard('window.__agPulseRuntimeBridge?.resolve(' + input.id + ',' + JSON.stringify(result) + ')'), contextId: p.executionContextId });
     } catch (error) {
-      if (isMetrics && (error?.name === 'AbortError' || input.id !== connection.latestMetricsId)) return;
+      if (isMetrics && (error?.name === 'AbortError' || input.id !== connection.latestMetricsIds.get(metricSlot))) return;
       const failure=input.type==='preferences'?{error:'Language preference could not be saved or read'}:input.type==='pricing'?{ok:false,error:'Pricing could not be updated'}:input.type==='quota'?{ok:false,error:'Quota could not be recalibrated'}:input.type==='update'?{ok:false,error:'Update check failed'}:offline('等待 Antigravity Dashboard 重新连接');
       if(this.stopping||!await this.owns())return;
       try { await connection.command('Runtime.evaluate', { expression: this.rendererGuard('window.__agPulseRuntimeBridge?.resolve(' + input.id + ',' + JSON.stringify(failure) + ')'), contextId: p.executionContextId }); } catch { /* The next poll reconnects. */ }
     } finally {
       connection.inflight--;
-      if (metricsController && connection.metricsAbort === metricsController) connection.metricsAbort = null;
+      if (metricsController && connection.metricsAborts.get(metricSlot) === metricsController) connection.metricsAborts.delete(metricSlot);
     }
   }
   rendererGuard(expression){return this.owner?'if(window.__agPulseRuntimeOwner==='+JSON.stringify(this.owner)+'){'+expression+'}':expression;}
@@ -265,10 +270,10 @@ export class RuntimeUi {
     let connection;
     connection = this.connect(target.webSocketDebuggerUrl, {
       onEvent: message => { void this.event(connection, message); },
-      onClose: () => { connection?.metricsAbort?.abort(); connection.metricsAbort = null; },
+      onClose: () => { for (const c of connection?.metricsAborts?.values() || []) c.abort(); connection?.metricsAborts?.clear(); },
     });
     connection.origin = this.targetOrigin(target);
-    connection.contexts = new Set();connection.contextCandidates=new Map(); connection.inflight = 0; connection.mounted = false; connection.latestMetricsId = 0; connection.metricsAbort = null;
+    connection.contexts = new Set();connection.contextCandidates=new Map(); connection.inflight = 0; connection.mounted = false; connection.latestMetricsIds = new Map(); connection.metricsAborts = new Map();
     try {
       await connection.open();
       if(this.stopping||!await this.owns())throw new Error('Sidecar ownership changed');
@@ -321,7 +326,7 @@ export class RuntimeUi {
             await connection.command('Runtime.evaluate',{expression:this.rendererGuard('window.__agPulseRuntimeBridge?.reconnect?.();')});
           }
           const result = await connection.command('Runtime.evaluate', { returnByValue: true,
-            expression: '({mounted:Boolean(document.getElementById("ag-pulse-status-bar")?.isConnected),installed:Boolean(window.__agPulseInlineInstalled),bridge:Boolean(window.__agPulseRuntimeBridge && (window.__agPulseRuntimeHost || window.agPulseHost)'+(this.owner?' && window.__agPulseRuntimeBridge.binding==='+JSON.stringify(this.binding):'')+')})' });
+            expression: '({mounted:Boolean(document.getElementById("ag-pulse-status-bar")?.isConnected||document.querySelector("[data-ag-pulse-bar]")?.isConnected),installed:Boolean(window.__agPulseInlineInstalled),bridge:Boolean(window.__agPulseRuntimeBridge && (window.__agPulseRuntimeHost || window.agPulseHost)'+(this.owner?' && window.__agPulseRuntimeBridge.binding==='+JSON.stringify(this.binding):'')+')})' });
           if(result.exceptionDetails)throw new Error('Renderer document is not ready');
           const status = result.result?.value;
           connection.mounted = status?.mounted === true;

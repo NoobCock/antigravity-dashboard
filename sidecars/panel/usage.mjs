@@ -57,8 +57,32 @@ function projectFromUri(rawUri){
   const key=hashIdentity('project:'+normalized.toLowerCase()).slice(0,16);
   return parent?{key,name,parent}:{key,name};
 }
-export function extractProjectFromSummary(summary,summaryMap=null,visited=new Set()){
+function lookupSummary(map,id){
+  if(!map||typeof id!=='string'||!id)return null;
+  if(map instanceof Map)return map.get(id)||map.get(id.toLowerCase())||null;
+  if(map[id])return map[id];
+  const low=id.toLowerCase();
+  if(map[low])return map[low];
+  for(const k of Object.keys(map))if(k.toLowerCase()===low)return map[k];
+  return null;
+}
+export function extractProjectFromSummary(summary,summaryMap=null,visited=new Set(),ownId=null){
   if(!summary||typeof summary!=='object')return null;
+  const selfId=(typeof ownId==='string'&&ownId?ownId:typeof summary.trajectoryId==='string'?summary.trajectoryId:'').toLowerCase();
+  if(selfId)visited.add(selfId);
+  // Subagent branch/share workspaces spawn temp folders; inherit parent/root project first so tokens don't go AWOL.
+  if(summaryMap&&typeof summaryMap==='object'){
+    for(const refId of [summary.trajectoryMetadata?.rootConversationId,summary.trajectoryMetadata?.parentConversationId]){
+      if(typeof refId!=='string'||!refId)continue;
+      const refLow=refId.toLowerCase();
+      if(refLow===selfId||visited.has(refLow))continue;
+      const target=lookupSummary(summaryMap,refId);
+      if(!target)continue;
+      visited.add(refLow);
+      const inherited=extractProjectFromSummary(target,summaryMap,visited,refId);
+      if(inherited)return inherited;
+    }
+  }
   const wsList=[...(Array.isArray(summary.workspaces)?summary.workspaces:[]),...(Array.isArray(summary.trajectoryMetadata?.workspaces)?summary.trajectoryMetadata.workspaces:[])];
   for(const ws of wsList){
     const proj=projectFromUri(ws?.workspaceFolderAbsoluteUri||ws?.gitRootAbsoluteUri);
@@ -74,16 +98,6 @@ export function extractProjectFromSummary(summary,summaryMap=null,visited=new Se
     if(computed){
       const name=cleanLabel(computed.split('/').pop(),80);
       if(name)return {key:hashIdentity('repo:'+computed.toLowerCase()).slice(0,16),name};
-    }
-  }
-  if(summaryMap&&typeof summaryMap==='object'){
-    for(const refId of [summary.trajectoryMetadata?.rootConversationId,summary.trajectoryMetadata?.parentConversationId]){
-      if(typeof refId!=='string'||!refId||visited.has(refId))continue;
-      const target=summaryMap instanceof Map?summaryMap.get(refId):summaryMap[refId];
-      if(!target)continue;
-      visited.add(refId);
-      const inherited=extractProjectFromSummary(target,summaryMap,visited);
-      if(inherited)return inherited;
     }
   }
   return null;
@@ -408,7 +422,11 @@ export class DesktopUsage{
   async snapshot(options={}){
     if(!this.store.identity)return null;
     if(this.scope!==this.store.identity){this.scope=this.store.identity;this.lastSync=0;this.status='waiting';this.missingConversations=0;}
-    if(Date.now()-this.lastSync>60000)void this.sync();
+    await this.store.flushSubagents?.();
+    if(options?.force||Date.now()-this.lastSync>60000){
+      const p=this.sync();
+      if(options?.force)await Promise.race([p,new Promise(r=>setTimeout(r,2500))]);
+    }
     const scope=this.store.identity,value=await this.ledger.summary(scope,Date.now(),options);
     return scope===this.store.identity?{...value,syncing:this.syncing,status:this.status,missingConversations:this.missingConversations,persistenceError:this.store.usagePersistenceError===true}:null;
   }

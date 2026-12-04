@@ -101,3 +101,28 @@ test('elevated language_server with hidden CommandLine authenticates via verifie
   /管理员权限/,
  );
 });
+
+test('Winsock LSP / Proxifier empty socket ownership falls back via cross-verified sidecar env and active log',()=>{
+ const log=[
+  'I1204 12:22:14.100000 1 server.go:1407] Language server listening on random port at 62699 for HTTPS (gRPC)',
+  'I1204 12:22:14.100500 1 server.go:1415] Language server listening on random port at 62700 for HTTP',
+  'I1204 12:22:16.309255 594 gateway.go:191] Sidecar antigravity-pulse/panel gateway listening on 127.0.0.1:62703, proxying to loopback port 62701',
+ ].join('\n');
+ const proc=[{
+  ProcessId:24920,
+  CommandLine:'language_server.exe --standalone --override_ide_version 2.38.0 --enable_sidecars --host_bridge_url=http://127.0.0.1:61115 --read_host_bridge_token_from_stdin',
+  Ports:[],
+ }];
+ assert.deepEqual(
+  serverFromDiscovery(log,proc,{ANTIGRAVITY_LS_ADDRESS:'https://127.0.0.1:62699',ANTIGRAVITY_CSRF_TOKEN:'lsp-tok',ANTIGRAVITY_SIDECAR_WEB_PORT:'62701'}),
+  {port:62700,csrf:'lsp-tok',pid:24920},
+ );
+ assert.deepEqual(
+  serverFromDiscovery(log,proc,{ANTIGRAVITY_CSRF_TOKEN:'lsp-tok',ANTIGRAVITY_SIDECAR_WEB_PORT:'62701'}),
+  {port:62700,csrf:'lsp-tok',pid:24920},
+ );
+ assert.throws(
+  ()=>serverFromDiscovery(log,proc,{ANTIGRAVITY_LS_ADDRESS:'https://127.0.0.1:49999',ANTIGRAVITY_CSRF_TOKEN:'stale-tok',ANTIGRAVITY_SIDECAR_WEB_PORT:'59999'}),
+  /接口启动/,
+ );
+});

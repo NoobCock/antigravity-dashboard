@@ -19,7 +19,7 @@ const projects=[
  {key:projKeys[1],name:'compiler-lab',conversations:7,requests:239,total:2599880,uncached:649970,cacheRead:1299940,cacheWrite:0,output:649970,costUsd:31.2,todayTokens:20000,todayCostUsd:0.3,weekTokens:180000,weekCostUsd:2.2,monthTokens:300000,monthCostUsd:4.1,firstDate:'2026-06-15',lastDate:'2026-10-10',models:{[models[1]]:{total:1600000,requests:140,uncached:400000,cacheRead:800000,cacheWrite:0,output:400000,costUsd:20.0},[models[4]]:{total:999880,requests:99,uncached:249970,cacheRead:499940,cacheWrite:0,output:249970,costUsd:11.2}}},
  {key:projKeys[2],name:null,unassigned:true,conversations:1,requests:1,total:120,uncached:100,cacheRead:0,cacheWrite:0,output:20,costUsd:0.001,todayTokens:0,todayCostUsd:0,weekTokens:0,weekCostUsd:0,monthTokens:0,monthCostUsd:0,firstDate:'2024-11-01',lastDate:'2024-11-01',models:{[models[0]]:{total:120,requests:1,uncached:100,cacheRead:0,cacheWrite:0,output:20,costUsd:0.001}}},
 ];
-const fixture={accountKey:'fixture',today:'2026-10-11',timeZone:'Asia/Shanghai',models:rawModels,days,projects,todayTokens:45000,weekTokens:400000,monthTokens:700000,totalTokens:6000000,todayCostUsd:0.7,weekCostUsd:5.3,monthCostUsd:9.9,totalCostUsd:73.701,requests:500,firstDate:days[0].date,syncing:false,unknownRequests:0,partialRequests:0,unreadableFiles:0,quotaEstimate:{groups:[{id:'gemini',name:'Gemini Models',activeModel:'Gemini 3.8 Flash',recentBasis:'weekly-reset',recentSinceAt:'2026-10-08T00:00:00Z',recentRequests:42,recentTokens:3400000,recentCostUsd:12.5,recentQuotaUsd:12.5,recentCacheHitRate:0.9,recentShares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},recentBlendedCostPer1M:0.21,recentQuotaBlendedCostPer1M:0.21,windows:{'5h':{available:true,calibrated:true,calibrationSource:'current-window',confidence:'high',remaining:0.8,usedFraction:0.2,windowStartAt:'2026-10-11T03:00:00Z',resetAt:'2026-10-11T08:00:00Z',usedCostUsd:10,usedQuotaUsd:10,usedTokens:500000,windowRequests:12,totalQuotaUsd:50,remainingQuotaUsd:40,blendedCostPer1M:0.2,quotaBlendedCostPer1M:0.2,cacheHitRate:0.9,shares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},estimatedRemainingTokens:200000000,estimatedTotalTokens:250000000,breakdown:{uncached:16000000,cacheRead:180000000,cacheWrite:0,output:4000000},delta:{available:false,reason:'collecting'}},weekly:{available:true,calibrated:true,calibrationSource:'current-window',confidence:'high',remaining:0.75,usedFraction:0.25,windowStartAt:'2026-10-08T00:00:00Z',resetAt:'2026-10-15T00:00:00Z',usedCostUsd:50,usedQuotaUsd:50,usedTokens:2500000,windowRequests:42,totalQuotaUsd:200,remainingQuotaUsd:150,blendedCostPer1M:0.2,quotaBlendedCostPer1M:0.2,cacheHitRate:0.9,shares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},estimatedRemainingTokens:750000000,estimatedTotalTokens:1000000000,breakdown:{uncached:60000000,cacheRead:675000000,cacheWrite:0,output:15000000},delta:{available:false,reason:'collecting'}}},models:[{model:'Gemini 3.8 Flash',active:true,quotaWeight:1,pricing:{input:0.75,output:3.75,cacheRead:0.075,cacheWrite:0,quotaWeight:1,exact:true,source:'builtin',hasOverride:false},recentTokens:2000000,recentRequests:30,recentCostUsd:8,cacheHitRate:0.9,shares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},blendedCostPer1M:0.2025,quotaBlendedCostPer1M:0.2025,remaining5hTokens:197530864,remainingWeeklyTokens:740740741},{model:'Gemini 4 Neon',active:false,quotaWeight:0.5,pricing:{input:3.0,output:15.0,cacheRead:0.15,cacheWrite:0,quotaWeight:0.5,exact:true,source:'builtin',hasOverride:false},recentTokens:1400000,recentRequests:12,recentCostUsd:4.5,cacheHitRate:0.9,shares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},blendedCostPer1M:0.675,quotaBlendedCostPer1M:0.3375,remaining5hTokens:118518519,remainingWeeklyTokens:444444444}]}],pricingMeta:{liveFetchedAt:null,liveModelCount:0,overrideCount:0}}};
+const fixture={accountKey:'fixture',today:'2026-10-11',timeZone:'Asia/Shanghai',models:rawModels,days,projects,todayTokens:45000,weekTokens:400000,monthTokens:700000,totalTokens:6000000,todayCostUsd:0.7,weekCostUsd:5.3,monthCostUsd:9.9,totalCostUsd:73.701,requests:500,firstDate:days[0].date,syncing:false,unknownRequests:0,partialRequests:0,unreadableFiles:0,quotaEstimate:{groups:[{id:'gemini',name:'Gemini Models',activeModel:'Gemini 3.8 Flash',recentBasis:'weekly-reset',recentSinceAt:'2026-10-08T00:00:00Z',recentRequests:42,recentTokens:3400000,recentCostUsd:12.5,recentQuotaUsd:12.5,recentCacheHitRate:0.9,recentShares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},recentBlendedCostPer1M:0.21,recentQuotaBlendedCostPer1M:0.21,windows:{'5h':{available:true,calibrated:true,calibrationSource:'current-window',confidence:'high',remaining:0.8,usedFraction:0.2,windowStartAt:'2026-10-11T03:00:00Z',resetAt:'2026-10-11T08:00:00Z',usedCostUsd:10,usedQuotaUsd:10,usedTokens:500000,windowRequests:12,totalQuotaUsd:50,remainingQuotaUsd:40,blendedCostPer1M:0.2,quotaBlendedCostPer1M:0.2,cacheHitRate:0.9,shares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},estimatedRemainingTokens:200000000,estimatedTotalTokens:250000000,breakdown:{uncached:16000000,cacheRead:180000000,cacheWrite:0,output:4000000},delta:{available:true,confidence:'high',sinceAt:'2026-10-11T04:00:00Z',deltaFraction:0.1,deltaCostUsd:4.5,deltaQuotaUsd:4.5,deltaTokens:220000,deltaRequests:6,totalQuotaUsd:45,remainingQuotaUsd:36,blendedCostPer1M:0.2,quotaBlendedCostPer1M:0.2,cacheHitRate:0.9,estimatedRemainingTokens:180000000,estimatedTotalTokens:225000000,breakdown:{uncached:14400000,cacheRead:162000000,cacheWrite:0,output:3600000}}},weekly:{available:true,calibrated:true,calibrationSource:'current-window',confidence:'high',remaining:0.75,usedFraction:0.25,windowStartAt:'2026-10-08T00:00:00Z',resetAt:'2026-10-15T00:00:00Z',usedCostUsd:50,usedQuotaUsd:50,usedTokens:2500000,windowRequests:42,totalQuotaUsd:200,remainingQuotaUsd:150,blendedCostPer1M:0.2,quotaBlendedCostPer1M:0.2,cacheHitRate:0.9,shares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},estimatedRemainingTokens:750000000,estimatedTotalTokens:1000000000,breakdown:{uncached:60000000,cacheRead:675000000,cacheWrite:0,output:15000000},delta:{available:true,confidence:'high',sinceAt:'2026-10-09T00:00:00Z',deltaFraction:0.15,deltaCostUsd:27,deltaQuotaUsd:27,deltaTokens:1350000,deltaRequests:24,totalQuotaUsd:180,remainingQuotaUsd:135,blendedCostPer1M:0.2,quotaBlendedCostPer1M:0.2,cacheHitRate:0.9,estimatedRemainingTokens:675000000,estimatedTotalTokens:900000000,breakdown:{uncached:54000000,cacheRead:607500000,cacheWrite:0,output:13500000}}}},models:[{model:'Gemini 3.8 Flash',active:true,quotaWeight:1,pricing:{input:0.75,output:3.75,cacheRead:0.075,cacheWrite:0,quotaWeight:1,exact:true,source:'builtin',hasOverride:false},recentTokens:2000000,recentRequests:30,recentCostUsd:8,cacheHitRate:0.9,shares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},blendedCostPer1M:0.2025,quotaBlendedCostPer1M:0.2025,remaining5hTokens:197530864,remainingWeeklyTokens:740740741},{model:'Gemini 4 Neon',active:false,quotaWeight:0.5,pricing:{input:3.0,output:15.0,cacheRead:0.15,cacheWrite:0,quotaWeight:0.5,exact:true,source:'builtin',hasOverride:false},recentTokens:1400000,recentRequests:12,recentCostUsd:4.5,cacheHitRate:0.9,shares:{uncached:0.08,cacheRead:0.9,cacheWrite:0,output:0.02},blendedCostPer1M:0.675,quotaBlendedCostPer1M:0.3375,remaining5hTokens:118518519,remainingWeeklyTokens:444444444}]}],pricingMeta:{liveFetchedAt:null,liveModelCount:0,overrideCount:0}}};
 const html=`<!doctype html><html><head><meta charset="utf-8">${ide?`<meta http-equiv="Content-Security-Policy" content="script-src 'unsafe-inline'; style-src 'unsafe-inline'; require-trusted-types-for 'script'; trusted-types 'none'">`:''}<style>body{margin:0;background:#17181a;color:#ddd;font:13px 'Segoe UI';padding:50px}.rounded-composer{max-width:900px;margin:300px auto 0;background:#27282a;padding:12px;border-radius:18px}.editor{height:45px}.actions{display:flex;align-items:center;gap:5px}.left{display:flex;flex:1;min-width:0}.right{display:flex;gap:5px}button{background:transparent;border:0;color:inherit;height:28px}</style></head><body>${ide?'<div class="antigravity-agent-side-panel"><div id="conversation" role="region"><div data-testid="conversation-view" data-cascade-id="11111111-1111-1111-1111-111111111111"></div>':''}<div class="rounded-composer" ${ide?'id="antigravity.agentSidePanelInputBox"':''}><div class="editor" contenteditable="true" role="combobox" aria-label="Message input"></div><div class="actions"><div class="left"><button aria-label="Add context">＋</button><button data-testid="model-selector-trigger">Gemini 3.8 Flash</button></div><div class="right"><button aria-label="Record voice memo">♩</button><button aria-label="Send message">➜</button></div></div></div>${ide?'</div></div>':''}<script>
 history.replaceState({},'', '/c/11111111-1111-1111-1111-111111111111');window.testData=${JSON.stringify(fixture)};window.testPrefs={language:'zh-CN',languageGuideDismissed:true,revision:1};window.recalCalls=0;
 window.agPulseHost={getMetrics:async()=>({connection:'live',usage:testData,quotaEstimate:testData.quotaEstimate,preferences:testPrefs,groups:[],speed:null}),getPreferences:async()=>testPrefs,setPreferences:async x=>{if(window.failGuideSave&&x.usageGuideDismissed)throw Error('Fixture save failure');return testPrefs={...testPrefs,...x,revision:testPrefs.revision+1};},recalibrateQuota:async()=>{window.recalCalls++;const ts='2026-10-11T06:30:00Z';const g=testData.quotaEstimate.groups[0];g.windows['5h']={...g.windows['5h'],calibrated:false,recalibratedAt:ts,baselineUsedFraction:0.2,totalQuotaUsd:null,remainingQuotaUsd:null,estimatedRemainingTokens:null};g.windows.weekly={...g.windows.weekly,calibrated:false,recalibratedAt:ts,baselineUsedFraction:0.25,totalQuotaUsd:null,remainingQuotaUsd:null,estimatedRemainingTokens:null};return {ok:true,recalibratedAt:ts};}};
@@ -301,14 +301,59 @@ try{
  await page.locator('[data-proj-period=today]').click();
  assert.ok((await page.locator('#proj-table-body tr.model-parent').count())>=1,'Projects range filter scopes by day');
  await page.locator('[data-proj-period=all]').click();
- // Estimate tab: quotaWeight single-model math + Recalibrate confirmation flow
+ // Estimate tab: Basis/Mode whole-number directional reel + smooth Since-row collapse + quotaWeight math + Recalibrate flow
  const estRecal=await page.evaluate(async()=>{
   const v=document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('usage-dashboard').firstElementChild.shadowRoot;
   v.getElementById('estimate-tab').click();
-  // Select Neon (quotaWeight = 0.5, blended API = $0.675/1M, quota rate = $0.3375/1M, remWeeklyUsd = $150 => 444.4M tok!)
+  const cardBefore=v.querySelector('.est-card');
+  // Flash (active, ~740.7M) -> Neon (~444.4M): value decreased => must roll DOWNWARD (live starts at negative Y, ghost exits to positive Y)
   const neonRow=[...v.querySelectorAll('#est-table-body tr.est-model-row')].find(r=>r.textContent.includes('Gemini 4 Neon'));
   neonRow.click();
+  const cardPersisted=v.querySelector('.est-card')===cardBefore;
+  const basisLiveEl=v.querySelectorAll('.est-card .est-primary .est-odo-live')[2]; // Weekly mainVal (750M -> 444.4M decreased)
+  const basisGhostEl=v.querySelectorAll('.est-card .est-primary .est-odo-ghost')[1];
+  const downKf=basisLiveEl?.getAnimations()[0]?.effect?.getKeyframes?.()||[];
+  const downStartFromAbove=downKf.length>0&&String(downKf[0].transform||'').includes('-');
+  const basisOdoRolls=[...v.querySelectorAll('.est-card .est-odo-live')].filter(s=>s.getAnimations().length>0).length;
+  const basisTextAnims=[...v.querySelectorAll('.est-card *')].filter(e=>!e.classList.contains('est-odo-live')&&!e.classList.contains('est-odo-ghost')&&e.getAnimations().length>0).length;
   const weeklyPrimaryBefore=v.querySelectorAll('.est-card .est-primary')[1]?.textContent||'';
+  await new Promise(r=>setTimeout(r,280));
+  // Neon (444.4M) -> Mix (750M): value increased => must roll UPWARD (live starts at positive Y)
+  v.querySelector('[data-est-basis="mix"]').click();
+  const upLiveEl=v.querySelectorAll('.est-card .est-primary .est-odo-live')[2];
+  const upKf=upLiveEl?.getAnimations()[0]?.effect?.getKeyframes?.()||[];
+  const upStartFromBelow=upKf.length>0&&!String(upKf[0].transform||'').includes('-')&&/[1-9]/.test(String(upKf[0].transform||''));
+  await new Promise(r=>setTimeout(r,280));
+  neonRow.click();
+  await new Promise(r=>setTimeout(r,280));
+  // Switch Mode: Window -> Delta, then sample card height every frame during Delta -> Window close to prove 0px gap hitch!
+  const card0=v.querySelector('.est-card');
+  const hWindowBefore=card0.getBoundingClientRect().height;
+  v.querySelector('[data-est-cal="delta"]').click();
+  const hDeltaFrame0=card0.getBoundingClientRect().height;
+  const modeCardRolls=[...v.querySelectorAll('.est-card .est-odo-live')].filter(s=>s.getAnimations().length>0).length;
+  const modeTableRolls=[...v.querySelectorAll('#est-table-body .est-odo-live')].filter(s=>s.getAnimations().length>0).length;
+  const modeSlideGhosts=v.querySelectorAll('.est-card .est-slide-ghost').length;
+  await new Promise(r=>setTimeout(r,260));
+  const hDeltaOpen=card0.getBoundingClientRect().height;
+  const closeHeights=[];
+  v.querySelector('[data-est-cal="window"]').click();
+  closeHeights.push(card0.getBoundingClientRect().height);
+  const sampleTimer=setInterval(()=>closeHeights.push(card0.getBoundingClientRect().height),16);
+  await new Promise(r=>setTimeout(r,280));
+  clearInterval(sampleTimer);
+  closeHeights.push(card0.getBoundingClientRect().height);
+  let monotonicClose=true,maxStepAfterSettle=0;
+  for(let i=1;i<closeHeights.length;i++){
+   if(closeHeights[i]>closeHeights[i-1]+0.5)monotonicClose=false;
+  }
+  maxStepAfterSettle=Math.abs(closeHeights.at(-1)-hWindowBefore);
+  const openStartJump=Math.abs(hDeltaFrame0-hWindowBefore);
+  return {cardPersisted,basisOdoRolls,basisTextAnims,downStartFromAbove,upStartFromBelow,hasGhost:Boolean(basisGhostEl),modeCardRolls,modeTableRolls,modeSlideGhosts,openStartJump,hDeltaOpen,hWindowBefore,monotonicClose,maxStepAfterSettle,weeklyPrimaryBefore};
+ });
+ await page.screenshot({path:join(repo,'.data/usage/fixture-estimate.png')});
+ const estRecalAfter=await page.evaluate(async()=>{
+  const v=document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('usage-dashboard').firstElementChild.shadowRoot;
   const recalBtn=v.getElementById('est-recalibrate-btn');
   const confirmBox=v.getElementById('est-recal-confirm');
   recalBtn.click();
@@ -319,8 +364,21 @@ try{
   v.getElementById('est-recal-confirm-btn').click();
   await new Promise(r=>setTimeout(r,650));
   const badgesAfter=[...v.querySelectorAll('.est-card .est-badge')].map(b=>b.textContent);
-  return {weeklyPrimaryBefore,opened,canceledClean,recalCalls:window.recalCalls,closedAfter:confirmBox.hidden,badgesAfter};
+  return {opened,canceledClean,recalCalls:window.recalCalls,closedAfter:confirmBox.hidden,badgesAfter};
  });
+ Object.assign(estRecal,estRecalAfter);
+ assert.equal(estRecal.cardPersisted,true,'Estimate cards stay persistent across Basis/Mode switches');
+ assert.ok(estRecal.basisOdoRolls>0,'Switching Basis triggers whole-number reel transitions on Estimate cards');
+ assert.equal(estRecal.downStartFromAbove,true,'Decreasing number rolls downward from above');
+ assert.equal(estRecal.upStartFromBelow,true,'Increasing number rolls upward from below');
+ assert.ok(estRecal.basisTextAnims>0,'Switching Basis triggers text displacement transitions on Estimate subtitles');
+ assert.ok(estRecal.modeCardRolls>0,'Switching Mode triggers whole-number reel transitions on Estimate cards');
+ assert.ok(estRecal.modeTableRolls>0,'Switching Mode triggers whole-number reel transitions on Estimate model table');
+ assert.ok(estRecal.modeSlideGhosts>0,'Switching Mode triggers directional slide transitions on Estimate detail labels/badges');
+ assert.ok(estRecal.openStartJump<=2.5,`Opening Since row must not snap grid gap on frame 0 (delta=${estRecal.openStartJump})`);
+ assert.ok(estRecal.hDeltaOpen>=estRecal.hWindowBefore+18,'Since row expands card height smoothly');
+ assert.equal(estRecal.monotonicClose,true,'Closing Since row shrinks height monotonically with zero end-of-animation gap snap');
+ assert.ok(estRecal.maxStepAfterSettle<1,'Settled Window card height matches pre-open height');
  assert.ok(estRecal.weeklyPrimaryBefore.includes('444.4M'),`Expected Neon 0.5x weight to project ~444.4M tokens on $150 pool, got ${estRecal.weeklyPrimaryBefore}`);
  assert.equal(estRecal.opened,true,'Clicking Recalibrate opens confirmation prompt');
  assert.equal(estRecal.canceledClean,true,'Canceling confirmation closes prompt without calling recalibrateQuota');

@@ -308,5 +308,16 @@ test('rapid metrics switching supersedes stale bridge calls and aborts supersede
   const resolvedIds=c.calls.filter(x=>x.method==='Runtime.evaluate'&&x.params.expression?.includes('?.resolve(')).map(x=>x.params.expression);
   assert.equal(resolvedIds.some(e=>e.includes('resolve(1,')),false);
   assert.equal(resolvedIds.some(e=>e.includes('resolve(2,')),true);
+  // Concurrent composer slots (main=0, subagent=1) run independently without aborting each other.
+  const ps0=ui.event(c,{method:'Runtime.bindingCalled',params:{name:ui.binding,executionContextId:7,payload:JSON.stringify({id:3,type:'metrics',input:{conversationId:'11111111-1111-1111-1111-111111111111',sessionOnly:true}})}});
+  const ps1=ui.event(c,{method:'Runtime.bindingCalled',params:{name:ui.binding,executionContextId:7,payload:JSON.stringify({id:4,type:'metrics',input:{conversationId:'22222222-2222-2222-2222-222222222222',sessionOnly:true,slot:1}})}});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(signals[2].aborted,false);
+  assert.equal(signals[3].aborted,false);
+  resolvers[2]();resolvers[3]();
+  await Promise.all([ps0,ps1]);
+  const allResolved=c.calls.filter(x=>x.method==='Runtime.evaluate'&&x.params.expression?.includes('?.resolve(')).map(x=>x.params.expression);
+  assert.equal(allResolved.some(e=>e.includes('resolve(3,')),true);
+  assert.equal(allResolved.some(e=>e.includes('resolve(4,')),true);
   await ui.stop();
 });

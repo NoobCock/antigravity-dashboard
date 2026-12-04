@@ -72,10 +72,18 @@ try{
    // Invalid explicit owner never falls back to the route's parent statistics.
    await page.evaluate(()=>document.querySelector('.composer').dataset.cascadeId='invalid');
    await page.waitForFunction(()=>document.getElementById('ag-pulse-status-bar')?.shadowRoot.getElementById('tps').textContent==='—');
-   // Two equally plausible visible panels: focus chooses its exact owner.
-   await page.evaluate(([markup,id])=>{document.querySelector('.composer').dataset.cascadeId=id;document.querySelector('main').insertAdjacentHTML('beforeend',markup);document.querySelector('main > .composer .editor').focus()},[box(child),other]);
-   await page.waitForFunction(()=>document.getElementById('ag-pulse-status-bar')?.shadowRoot.getElementById('tps').textContent==='90.0');
-   assert.equal(await strip.evaluate(e=>e.closest('[data-cascade-id]').dataset.cascadeId),child);
+   // Multiple visible panels each mount and keep their own independent status bar without needing focus.
+   await page.evaluate(([markup,id])=>{document.activeElement?.blur?.();document.querySelector('.composer').dataset.cascadeId=id;document.querySelector('main').insertAdjacentHTML('beforeend',markup);},[box(child),other]);
+   await page.waitForFunction(()=>{
+    const bars=[...document.querySelectorAll('[data-ag-pulse-bar]')];
+    if(bars.length!==2)return false;
+    const byId=Object.fromEntries(bars.map(b=>[b.closest('[data-cascade-id]')?.dataset.cascadeId,b.shadowRoot?.getElementById('tps')?.textContent]));
+    return byId['33333333-3333-3333-3333-333333333333']==='50.0'&&byId['22222222-2222-2222-2222-222222222222']==='90.0';
+   });
+   // Focusing either composer keeps both bars alive and accurate.
+   await page.evaluate(()=>document.querySelector('main > .composer .editor').focus());
+   await page.waitForTimeout(120);
+   assert.equal(await page.locator('[data-ag-pulse-bar]').count(),2);
    assert.equal(await strip.count(),1);
    // A visible second editor owned by the same box is ambiguous, not arbitrary.
    await page.evaluate(()=>{const selected=document.activeElement.closest('.composer');document.querySelector('main').replaceChildren(selected);selected.firstElementChild.insertAdjacentHTML('beforeend','<div role="textbox" contenteditable="true" class="editor"></div>')});

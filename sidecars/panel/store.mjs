@@ -30,6 +30,8 @@ export class MetricsStore {
   summaries = [];
   summariesAt = 0;
   conversationProjects = new Map();
+  subagentMarks = new Map();
+  subagentJobs = new Set();
   sessions = new Map();
   persistenceError = null;
   epoch = 0;
@@ -37,6 +39,56 @@ export class MetricsStore {
   projectForConversation(id) {
     if (typeof id !== 'string') return null;
     return this.conversationProjects.get(id.toLowerCase()) || null;
+  }
+
+  resolveProject(id, sm = this.client?.reader?.summaries) {
+    if (typeof id !== 'string' || !id) return null;
+    const low = id.toLowerCase();
+    const cached = this.conversationProjects.get(low);
+    if (cached) return cached;
+    if (!sm || typeof sm !== 'object') return null;
+    const entry = sm[id] || sm[low] || Object.entries(sm).find(([k]) => k.toLowerCase() === low)?.[1];
+    const proj = extractProjectFromSummary(entry, sm, new Set(), id);
+    if (proj) this.conversationProjects.set(low, proj);
+    return proj;
+  }
+
+  trackSubagents(scope, epoch, id, fallbackProj = null) {
+    if (!this.onTrajectory || !scope) return;
+    const sm = this.client?.reader?.summaries;
+    if (!sm || typeof sm !== 'object') return;
+    const low = id.toLowerCase();
+    const curSum = sm[id] || sm[low];
+    const rootLow = String(curSum?.trajectoryMetadata?.rootConversationId || id).toLowerCase();
+    const job = (async () => {
+      for (const [subId, s] of Object.entries(sm)) {
+        if (scope !== this.identity || epoch !== this.epoch) return;
+        const sLow = subId.toLowerCase();
+        if (sLow === low || !GUID.test(subId)) continue;
+        const m = s?.trajectoryMetadata;
+        const pLow = typeof m?.parentConversationId === 'string' ? m.parentConversationId.toLowerCase() : '';
+        const rLow = typeof m?.rootConversationId === 'string' ? m.rootConversationId.toLowerCase() : '';
+        const isSub = (pLow && pLow !== sLow) || (rLow && rLow !== sLow);
+        if (!isSub || (pLow !== low && rLow !== low && rLow !== rootLow)) continue;
+        const proj = this.resolveProject(subId, sm) || fallbackProj || null;
+        const markKey = `${scope}:${sLow}`;
+        const mark = `${s.stepCount ?? ''}:${s.lastModifiedTime ?? ''}:${s.status ?? ''}:${proj?.key ?? ''}`;
+        if (this.subagentMarks.get(markKey) === mark && SETTLED_RUN.test(String(s.status || ''))) continue;
+        try {
+          const subRaw = await this.client.trajectory(subId, { summary: s });
+          if (scope !== this.identity || epoch !== this.epoch) return;
+          await this.onTrajectory(scope, subId, subRaw, proj, s.lastModifiedTime || null);
+          this.subagentMarks.set(markKey, mark);
+        } catch {}
+      }
+    })();
+    this.subagentJobs.add(job);
+    job.finally(() => this.subagentJobs.delete(job));
+  }
+
+  async flushSubagents() {
+    if (!this.subagentJobs.size) return;
+    await Promise.allSettled([...this.subagentJobs]);
   }
 
   async cachedSession(id) {
@@ -70,7 +122,7 @@ export class MetricsStore {
       const email = user.userStatus?.email;
       const identity = email ? createHash('sha256').update(email).digest('hex') : null;
       const identityChanged = identity !== this.identity;
-      if (identityChanged) { this.client.resetTrajectories?.(); this.quota = null; this.quotaAt = 0; this.sessions.clear(); this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); }
+      if (identityChanged) { this.client.resetTrajectories?.(); this.quota = null; this.quotaAt = 0; this.sessions.clear(); this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); this.subagentMarks.clear(); }
       this.identity = identity;
       if (!force && quotaFresh && !identityChanged) return;
       const response = await this.client.call('RetrieveUserQuotaSummary');
@@ -88,7 +140,7 @@ export class MetricsStore {
     if (scope !== this.identity || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
     const rawMap = response.trajectorySummaries || {};
     this.summaries = Object.entries(rawMap).map(([id, value]) => {
-      const project = extractProjectFromSummary(value, rawMap);
+      const project = extractProjectFromSummary(value, rawMap, new Set(), id);
       if (project) this.conversationProjects.set(id.toLowerCase(), project);
       return {
         id, title: value.summary || '未命名会话', modifiedAt: value.lastModifiedTime, status: value.status, stepCount: value.stepCount, lastUserInputStepIndex: value.lastUserInputStepIndex, project,
@@ -158,13 +210,14 @@ export class MetricsStore {
         : null;
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
       if (!bypassCache && summaryNow && isSavedFreshForSummary(loadedSaved || (entry.data ? { metrics: entry.data, savedAt: entry.savedAt } : null), summaryNow)) {
+        if (this.onTrajectory && scope) this.trackSubagents(scope, epoch, id, this.resolveProject(id));
         entry.data = { ...entry.data, conversationId: id, contextRestored: false, restoredFromHistory: false };
         entry.updatedAt = Date.now();
         return entry.data;
       }
       let raw = await this.client.trajectory(id,{force:bypassCache,summary:bypassCache?undefined:(summaryNow||undefined),signal});
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
-      if(this.onTrajectory&&scope){try{const proj=this.projectForConversation(id)||extractProjectFromSummary(this.client?.reader?.summaries?.[id],this.client?.reader?.summaries);await this.onTrajectory(scope,id,raw,proj);if(current())this.usagePersistenceError=false;}catch{if(current())this.usagePersistenceError=true;}}
+      if(this.onTrajectory&&scope){try{const proj=this.resolveProject(id);await this.onTrajectory(scope,id,raw,proj,summaryNow?.lastModifiedTime||this.client?.reader?.summaries?.[id]?.lastModifiedTime||null);this.trackSubagents(scope,epoch,id,proj);if(current())this.usagePersistenceError=false;}catch{if(current())this.usagePersistenceError=true;}}
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
       const isRunningNow = /RUNNING|EXECUTING|IN_PROGRESS|GENERATING|STREAMING|PENDING|QUEUED|WORKING|STARTING/i.test(String(raw?.status || summaryNow?.status || ''));
       const recentSteps = Array.isArray(raw?.trajectory?.steps) ? raw.trajectory.steps : [];
@@ -230,7 +283,7 @@ export class MetricsStore {
     try {
       const server = await this.client.discover();
       if (server.pid !== this.serverPid) {
-        this.epoch++; this.quota = null; this.quotaAt = 0; this.identityAt = 0; this.sessions.clear(); this.identity = null; this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); this.serverPid = server.pid;
+        this.epoch++; this.quota = null; this.quotaAt = 0; this.identityAt = 0; this.sessions.clear(); this.identity = null; this.summaries = []; this.summariesAt = 0; this.conversationProjects.clear(); this.subagentMarks.clear(); this.serverPid = server.pid;
       }
       try { await this.refreshQuota(force); }
       catch (e) { connection = this.quota ? 'stale' : 'offline'; error = e.message; }

@@ -29,7 +29,7 @@ let onUpdateShutdown=null;
 const updater=new DashboardUpdater({
   onUpdated:()=>{if(typeof onUpdateShutdown==='function'){const t=setTimeout(()=>{void onUpdateShutdown();},1500);t.unref?.();}},
 });
-store.onTrajectory=(scope,id,raw,project)=>usage.ingest(scope,id,raw,project);
+store.onTrajectory=(scope,id,raw,project,modifiedAt)=>usage.ingest(scope,id,raw,project,modifiedAt);
 const preferences=new PreferencesStore();
 const ownership=process.env.ANTIGRAVITY_SIDECAR_WEB_PORT?new SidecarOwner(platformPaths().data):null;
 const metrics = async (input, { signal = null } = {}) => {
@@ -60,7 +60,7 @@ const metrics = async (input, { signal = null } = {}) => {
     readHostTheme(),
   ]);
   const pricingKey=`${pricingMeta?.liveFetchedAt||''}:${JSON.stringify(pricingOptions?.overrides||{})}`;
-  const usageSnapshot=await usage.snapshot({pricingOptions,pricingKey});
+  const usageSnapshot=await usage.snapshot({pricingOptions,pricingKey,force:input?.force===true});
   const loaded=store.identity?await usage.ledger.records(store.identity).catch(()=>null):null;
   const quotaEstimate=await quotaEstimator.estimate({
     scope:store.identity,groups:base.groups,records:loaded?.records||[],activeModel:base.speed?.model||null,pricingOptions,pricingMeta,

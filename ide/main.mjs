@@ -21,7 +21,7 @@ const store=new MetricsStore(client,{history:new SessionHistory(join(data,'histo
 const usage=new LocalUsage(store,new UsageLedger(join(data,'usage-v1'),{source:'ide-local'}));
 const quotaEstimator=new QuotaEstimator(join(data,'quota-calibration-v1'));
 const pricingStore=new PricingStore(join(data,'pricing-config.json'));
-store.onTrajectory=(scope,id,raw,project)=>usage.ingest(scope,id,raw,project);
+store.onTrajectory=(scope,id,raw,project,modifiedAt)=>usage.ingest(scope,id,raw,project,modifiedAt);
 const preferences=new PreferencesStore({file:join(data,'preferences.json')});
 const files=await Promise.all(['compat/i18n.cjs','compat/inline-widget.cjs','compat/theme.cjs','ide/surface.cjs','compat/usage-ui.cjs'].map(f=>readFile(join(root,f),'utf8')));
 const extract=s=>s.slice(s.indexOf('module.exports = ')+17).trim().replace(/;$/,'');
@@ -54,7 +54,7 @@ const snapshot=async(input,{signal=null}={})=>{
     preferences.snapshot(),
   ]);
   const pricingKey=`${pricingMeta?.liveFetchedAt||''}:${JSON.stringify(pricingOptions?.overrides||{})}`;
-  const usageSnapshot=await usage.snapshot({pricingOptions,pricingKey});
+  const usageSnapshot=await usage.snapshot({pricingOptions,pricingKey,force:input.force===true});
   const loaded=store.identity?await usage.ledger.records(store.identity).catch(()=>null):null;
   const quotaEstimate=await quotaEstimator.estimate({
     scope:store.identity,groups:value.groups,records:loaded?.records||[],activeModel:value.speed?.model||null,pricingOptions,pricingMeta,

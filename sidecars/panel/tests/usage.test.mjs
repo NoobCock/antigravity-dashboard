@@ -233,3 +233,59 @@ test('UsageLedger isolates conversations already owned by sibling accounts while
  assert.equal(sumB.totalTokens,600);
  assert.equal(sumB.requests,1);
 });
+
+test('subagents (including branch/share worktrees and unopened background workers) roll up into parent project token total',async t=>{
+ const rootId='aaaaaaaa-1111-4111-8111-111111111111';
+ const branchSubId='bbbbbbbb-2222-4222-8222-222222222222';
+ const nestedSubId='cccccccc-3333-4333-8333-333333333333';
+ const summaries={
+  [rootId]:{
+   status:'CASCADE_RUN_STATUS_RUNNING',stepCount:4,lastModifiedTime:'2026-10-11T06:00:00Z',
+   workspaces:[{workspaceFolderAbsoluteUri:'file:///D:/AAProjectz/main-repo'}],
+   trajectoryMetadata:{rootConversationId:rootId,workspaceUris:['file:///d%3A/AAProjectz/main-repo']},
+  },
+  [branchSubId]:{
+   status:'CASCADE_RUN_STATUS_IDLE',stepCount:6,lastModifiedTime:'2026-10-11T06:02:00Z',
+   workspaces:[{workspaceFolderAbsoluteUri:'file:///C:/Temp/worktrees/branch-sub-1'}],
+   trajectoryMetadata:{parentConversationId:rootId,rootConversationId:rootId,workspaceUris:['file:///C:/Temp/worktrees/branch-sub-1']},
+  },
+  [nestedSubId]:{
+   status:'CASCADE_RUN_STATUS_IDLE',stepCount:3,lastModifiedTime:'2026-10-11T06:03:00Z',
+   trajectoryMetadata:{parentConversationId:branchSubId,rootConversationId:rootId},
+  },
+ };
+ const rootProj=extractProjectFromSummary(summaries[rootId],summaries,new Set(),rootId);
+ const branchProj=extractProjectFromSummary(summaries[branchSubId],summaries,new Set(),branchSubId);
+ const nestedProj=extractProjectFromSummary(summaries[nestedSubId],summaries,new Set(),nestedSubId);
+ assert.equal(rootProj.name,'main-repo');
+ assert.equal(branchProj.key,rootProj.key);
+ assert.equal(nestedProj.key,rootProj.key);
+
+ const trajectories={
+  [rootId]:raw({model:'Gemini 4 Carbon',start:'2026-10-11T06:00:00Z',usage:{responseId:'root-turn',inputTokens:'1000',cacheReadTokens:'2000',cacheWriteTokens:'0',outputTokens:'500'}}),
+  [branchSubId]:raw({model:'Gemini 3.8 Flash',start:'2026-10-11T06:01:30Z',usage:{responseId:'sub-branch-turn',inputTokens:'400',cacheReadTokens:'600',cacheWriteTokens:'0',outputTokens:'200'}}),
+  [nestedSubId]:raw({model:'Gemini 3.8 Flash',start:'2026-10-11T06:02:30Z',usage:{responseId:'sub-nested-turn',inputTokens:'300',cacheReadTokens:'0',cacheWriteTokens:'0',outputTokens:'100'}}),
+ };
+ const ledger=await fixture(t);
+ const history={load:async()=>null,save:async()=>null};
+ const client={
+  discover:async()=>({pid:42}),
+  reader:{summaries,summaryAt:Date.now(),summary:async cid=>summaries[cid]},
+  call:async name=>name==='GetUserStatus'?{userStatus:{email:'dev@example.test'}}:name==='RetrieveUserQuotaSummary'?{}:{trajectorySummaries:summaries},
+  trajectory:async cid=>trajectories[cid],
+ };
+ const store=new MetricsStore(client,{history});
+ const tracker=new DesktopUsage(store,ledger);
+ tracker.lastSync=Date.now(); // Simulate inside 60s window so sync() does NOT run automatically
+ store.onTrajectory=(sc,cid,r,proj,mod)=>tracker.ingest(sc,cid,r,proj,mod);
+
+ // User only views rootId; background subagents were never opened in UI
+ await store.snapshot({conversationId:rootId});
+ const snap=await tracker.snapshot();
+ assert.equal(snap.projects.length,1);
+ assert.equal(snap.projects[0].key,rootProj.key);
+ assert.equal(snap.projects[0].name,'main-repo');
+ // 3500 (root) + 1200 (branch subagent) + 400 (nested subagent) = 5100
+ assert.equal(snap.projects[0].total,5100);
+ assert.equal(snap.totalTokens,5100);
+});

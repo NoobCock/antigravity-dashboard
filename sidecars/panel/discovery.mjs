@@ -38,7 +38,7 @@ export function parseProcNet(text) {
 export function parseNetstat(text) {
   const ports=new Map();
   for(const line of text.split(/\r?\n/)) {
-    const match=line.match(/^\s*TCP\s+(\S+)\s+\S+\s+(?:LISTENING|LISTEN|侦听|监听)\s+(\d+)\s*$/i);
+    const match=line.match(/^\s*TCP\s+(\S+)\s+\S+\s+(?:LISTENING|LISTEN|侦听|监听|聆聽)\s+(\d+)\s*$/i);
     if(!match)continue;
     const port=Number(match[1].match(/:(\d+)$/)?.[1]),pid=Number(match[2]);
     if(!Number.isInteger(port)||port<1||port>65535||!Number.isSafeInteger(pid)||pid<1)continue;
