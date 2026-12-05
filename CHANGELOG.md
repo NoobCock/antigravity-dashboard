@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2 — 2026-12-05
+
+- Aggregate `UsageLedger.summary()` across all local account scopes with request-ID deduplication so switching accounts preserves full Token Usage history (`Today` / `This week` / `This month` / `All time`, `Activity`, `Details`, and `Projects`) while keeping per-account quota/billing estimation (`UsageLedger.records(scope)` / `QuotaEstimator`) strictly isolated.
+
 ## 0.13.1 — 2026-12-04
 
 - Add directional text and whole-number rolling transitions on the `Estimate` tab when switching `Basis` (`Mix` / `Single`) and `Mode` (`Window` / `Delta`), with smooth flexbox height transitions for the collapsible `Since` row.

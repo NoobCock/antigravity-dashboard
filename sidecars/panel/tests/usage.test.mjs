@@ -19,7 +19,10 @@ test('usage survives restart, upserts, and deduplicates across conversations',as
  await ledger.ingest(account,id,raw({usage:{outputTokens:100}}));summary=await ledger.summary(account);assert.equal(summary.totalTokens,1120);
  await ledger.ingest(account,id,{trajectory:{generatorMetadata:[]}});assert.equal((await ledger.summary(account)).totalTokens,1120);
  const content=await readFile(ledger.file(account,id),'utf8');assert.equal(content.includes('private-request-id'),false);assert.equal(content.includes(id),false);
- assert.equal((await ledger.summary(scope('other'))).totalTokens,0);assert.throws(()=>ledger.file(account,'../escape'));
+ assert.equal((await ledger.records(scope('other'))).records.length,0);
+ assert.equal((await ledger.summary(scope('other'),Date.now(),{scopeOnly:true})).totalTokens,0);
+ assert.equal((await ledger.summary(scope('other'))).totalTokens,1120);
+ assert.throws(()=>ledger.file(account,'../escape'));
 });
 test('request time wins, planner-created is fallback, and unknown dates stay out of today',async t=>{
  assert.equal(dateKey(Date.parse('2026-10-10T16:05:00Z')),'2026-10-11');
@@ -46,7 +49,8 @@ test('backfill refreshes changed trajectories and isolates an account change in 
  const tracker=new DesktopUsage(store,ledger);await tracker.sync();await tracker.sync();assert.equal(calls,1);assert.equal((await tracker.snapshot()).totalTokens,1100);
  store.listConversations=async()=>[{id:other,modifiedAt:'two',status:'DONE'}];store.client.trajectory=()=>new Promise(r=>{release=r;});
  const pending=tracker.sync();await new Promise(r=>setImmediate(r));store.identity=scope('B');store.epoch++;release(raw());await pending;
- assert.equal((await ledger.summary(store.identity)).totalTokens,0);
+ assert.equal((await ledger.records(store.identity)).records.length,0);
+ assert.equal((await ledger.summary(store.identity)).totalTokens,1100);
 });
 test('MetricsStore forwards authenticated raw records and preserves live speed on ledger failure',async()=>{
  const history={load:async()=>null,save:async()=>null};let scopeSeen=null;
@@ -217,21 +221,32 @@ test('UsageLedger isolates conversations already owned by sibling accounts while
 
  // Account A runs turn-a1
  await ledger.ingest(account,id,{trajectory:{generatorMetadata:[step1],steps:[]}},null,mod1);
- // User switches to Account B; DesktopUsage sync scans local conversation id -> must NOT copy turn-a1 into Account B
+ // User switches to Account B; DesktopUsage sync scans local conversation id -> must NOT copy turn-a1 into Account B's billing ledger
  await ledger.ingest(accountB,id,{trajectory:{generatorMetadata:[step1],steps:[]}},null,mod1);
  assert.equal(await ledger.hasSynced(accountB,id,mod1),true);
- const sumBEmpty=await ledger.summary(accountB,Date.parse('2026-10-11T08:00:00Z'));
- assert.equal(sumBEmpty.totalTokens,0);
- assert.equal(sumBEmpty.requests,0);
+ // Billing records stay strictly isolated per account: Account B has 0 billing rows before making its own request
+ assert.equal((await ledger.records(accountB)).records.length,0);
+ assert.equal((await ledger.summary(accountB,Date.parse('2026-10-11T08:00:00Z'),{scopeOnly:true})).totalTokens,0);
+ // Overall Token Usage summary still shows Account A's historical usage when switched to Account B
+ const sumBWithPrior=await ledger.summary(accountB,Date.parse('2026-10-11T08:00:00Z'));
+ assert.equal(sumBWithPrior.totalTokens,1200);
+ assert.equal(sumBWithPrior.requests,1);
 
- // Account B continues the SAME conversation with turn-b2 -> Account B gets ONLY turn-b2 (600 tok), Account A keeps turn-a1 (1200 tok)
+ // Account B continues the SAME conversation with turn-b2 -> billing records stay isolated (A=1200, B=600),
+ // while combined Token Usage totals show both accounts deduplicated (1800 tok, 2 req)
  await ledger.ingest(accountB,id,{trajectory:{generatorMetadata:[step1,step2],steps:[]}},null,mod2);
+ const recA=await ledger.records(account);
+ const recB=await ledger.records(accountB);
+ assert.equal(recA.records.length,1);
+ assert.equal(recA.records[0].uncached+recA.records[0].output,1200);
+ assert.equal(recB.records.length,1);
+ assert.equal(recB.records[0].uncached+recB.records[0].output,600);
  const sumA=await ledger.summary(account,Date.parse('2026-10-11T08:00:00Z'));
  const sumB=await ledger.summary(accountB,Date.parse('2026-10-11T08:00:00Z'));
- assert.equal(sumA.totalTokens,1200);
- assert.equal(sumA.requests,1);
- assert.equal(sumB.totalTokens,600);
- assert.equal(sumB.requests,1);
+ assert.equal(sumA.totalTokens,1800);
+ assert.equal(sumA.requests,2);
+ assert.equal(sumB.totalTokens,1800);
+ assert.equal(sumB.requests,2);
 });
 
 test('subagents (including branch/share worktrees and unopened background workers) roll up into parent project token total',async t=>{

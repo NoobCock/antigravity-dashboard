@@ -146,7 +146,7 @@ const validRow=r=>r&&HASH.test(r.id)&&typeof r.model==='string'&&r.model.length<
   (r.at===null||Number.isSafeInteger(r.at)&&r.at>=0)&&keys.every(k=>r[k]===null||Number.isSafeInteger(r[k])&&r[k]>=0);
 export class UsageLedger{
   constructor(directory=join(platformPaths().data,'usage-v1'),{timeZone='Asia/Shanghai',source='desktop-local'}={}){this.directory=directory;this.timeZone=timeZone;this.source=source;}
-  queue=Promise.resolve();revision=0;cache=null;recordsCache=null;fileCache=new Map();ingestMarks=new Map();projectMarks=new Map();foreignSyncMarks=new Map();scopeDirsCache={at:0,list:[]};
+  queue=Promise.resolve();revision=0;cache=null;recordsCache=null;allRecordsCache=null;fileCache=new Map();ingestMarks=new Map();projectMarks=new Map();foreignSyncMarks=new Map();scopeDirsCache={at:0,list:[]};
   file(scope,id){if(!HASH.test(scope)||!GUID.test(id))throw Error('Invalid usage scope');return join(this.directory,scope,hash(id.toLowerCase())+'.json');}
   async siblingScopes(scope){
     const now=Date.now();
@@ -201,7 +201,7 @@ export class UsageLedger{
       catch(e){await unlink(temp).catch(()=>{});throw e;}
       try{const info=await stat(file);this.fileCache.set(file,{mtimeMs:info.mtimeMs,ctimeMs:info.ctimeMs,size:info.size,records:previous.records,project:normProj});}catch{this.fileCache.delete(file);}
       this.projectMarks.set(markKey,projMark);
-      this.revision++;this.cache=null;this.recordsCache=null;
+      this.revision++;this.cache=null;this.recordsCache=null;this.allRecordsCache=null;
     });this.queue=pending;return pending;
   }
   ingest(scope,id,raw,project=null,modifiedAt=null){
@@ -252,19 +252,17 @@ export class UsageLedger{
       try{const info=await stat(file);this.fileCache.set(file,{mtimeMs:info.mtimeMs,ctimeMs:info.ctimeMs,size:info.size,records,project:mergedProject});}catch{this.fileCache.delete(file);}
       this.ingestMarks.set(markKey,{mark,projSig:mergedProjSig});
       if(mergedProjSig)this.projectMarks.set(markKey,mergedProjSig);
-      this.revision++;this.cache=null;this.recordsCache=null;
+      this.revision++;this.cache=null;this.recordsCache=null;this.allRecordsCache=null;
     });this.queue=pending;return pending;
   }
-  async records(scope){
-    await this.queue.catch(()=>{});
-    if(!scope||!HASH.test(scope))return null;
-    if(this.recordsCache?.scope===scope&&this.recordsCache.revision===this.revision)return this.recordsCache.value;
-    const seen=new Map();let unreadable=0;
+  async readScopeFiles(scope){
     const scopeDir=join(this.directory,scope);
     let files=[];try{files=await readdir(scopeDir);}catch(e){if(e.code!=='ENOENT')throw e;}
     const validNames=files.filter(name=>/^[a-f0-9]{64}\.json$/.test(name));
     const activePaths=new Set(validNames.map(name=>join(scopeDir,name)));
-    for(const key of this.fileCache.keys())if(key.startsWith(scopeDir)&&!activePaths.has(key))this.fileCache.delete(key);
+    const prefix=scopeDir.endsWith('\\')||scopeDir.endsWith('/')?scopeDir:scopeDir+'\\';
+    const prefixAlt=scopeDir.endsWith('\\')||scopeDir.endsWith('/')?scopeDir:scopeDir+'/';
+    for(const key of this.fileCache.keys())if((key.startsWith(prefix)||key.startsWith(prefixAlt))&&!activePaths.has(key))this.fileCache.delete(key);
     const parsedFiles=[];
     for(let i=0;i<validNames.length;i+=32){
       const batch=validNames.slice(i,i+32);
@@ -284,23 +282,44 @@ export class UsageLedger{
       }));
       parsedFiles.push(...loaded);
     }
+    return parsedFiles;
+  }
+  mergeParsedFiles(parsedFiles){
+    const seen=new Map();let unreadable=0;
     for(const entry of parsedFiles){
       if(!entry){unreadable++;continue;}
       for(const r of entry.records){
         const previous=seen.get(r.id);
         const better=!previous||sum(r)>sum(previous)||(sum(r)===sum(previous)&&!previous.project&&Boolean(entry.project));
-        if(better)seen.set(r.id,{...r,project:entry.project,convHash:entry.convHash});
+        if(better)seen.set(r.id,{...r,project:entry.project||previous?.project||null,convHash:entry.convHash});
       }
     }
-    const value={records:[...seen.values()],unreadableFiles:unreadable};
-    this.recordsCache={scope,revision:this.revision,value};return value;
+    return {records:[...seen.values()],unreadableFiles:unreadable};
   }
-  async summary(scope,now=Date.now(),{pricingOptions=null,pricingKey=''}={}){
+  async records(scope){
     await this.queue.catch(()=>{});
     if(!scope||!HASH.test(scope))return null;
-    const today=dateKey(now,this.timeZone),wStart=weekStart(today),mPrefix=today.slice(0,7),cacheKey=`${scope}:${today}:${pricingKey}`;
+    if(this.recordsCache?.scope===scope&&this.recordsCache.revision===this.revision)return this.recordsCache.value;
+    const value=this.mergeParsedFiles(await this.readScopeFiles(scope));
+    this.recordsCache={scope,revision:this.revision,value};return value;
+  }
+  async allRecords(){
+    await this.queue.catch(()=>{});
+    if(this.allRecordsCache?.revision===this.revision)return this.allRecordsCache.value;
+    let dirs=[];try{dirs=(await readdir(this.directory)).filter(d=>HASH.test(d)).sort();}catch(e){if(e.code!=='ENOENT')throw e;}
+    this.scopeDirsCache={at:Date.now(),list:dirs};
+    const parsedFiles=[];
+    for(const dir of dirs)parsedFiles.push(...await this.readScopeFiles(dir));
+    // Token usage totals belong to the user across all accounts; per-account billing stays on records(scope).
+    const value=this.mergeParsedFiles(parsedFiles);
+    this.allRecordsCache={revision:this.revision,value};return value;
+  }
+  async summary(scope,now=Date.now(),{pricingOptions=null,pricingKey='',scopeOnly=false}={}){
+    await this.queue.catch(()=>{});
+    if(!scope||!HASH.test(scope))return null;
+    const today=dateKey(now,this.timeZone),wStart=weekStart(today),mPrefix=today.slice(0,7),cacheKey=`${scopeOnly?'scope':'all'}:${scope}:${today}:${pricingKey}`;
     if(this.cache?.key===cacheKey&&this.cache.revision===this.revision)return this.cache.value;
-    const loaded=await this.records(scope);if(!loaded)return null;
+    const loaded=scopeOnly?await this.records(scope):await this.allRecords();if(!loaded)return null;
     const daily=new Map(),models=new Set(),projMap=new Map();let unknownTokens=0,unknownCostUsd=0,unknownRequests=0,partialRequests=0;
     const addCounts=(target,r,tok,cost)=>{for(const key of keys)target[key]+=r[key]??0;target.total+=tok;target.requests++;target.costUsd+=cost;};
     const newBucket=()=>({uncached:0,cacheRead:0,cacheWrite:0,output:0,total:0,requests:0,costUsd:0});
