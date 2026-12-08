@@ -12,6 +12,7 @@ function isSavedFreshForSummary(saved, summary) {
   if (saved.metrics.rateVersion !== RATE_VERSION || saved.metrics.complete !== true) return false;
   if (typeof saved.metrics.workingSeconds !== 'number' || !saved.metrics.workBreakdown) return false;
   if (!SETTLED_RUN.test(String(summary.status || ''))) return false;
+  if (saved.metrics.liveTiming?.isRunning || (saved.metrics.status && !SETTLED_RUN.test(String(saved.metrics.status)))) return false;
   const count = Number(summary.stepCount);
   if (!Number.isSafeInteger(count) || count < 0 || saved.metrics.steps !== count) return false;
   const modMs = Date.parse(summary.lastModifiedTime || '');
@@ -215,7 +216,7 @@ export class MetricsStore {
         entry.updatedAt = Date.now();
         return entry.data;
       }
-      let raw = await this.client.trajectory(id,{force:bypassCache,summary:bypassCache?undefined:(summaryNow||undefined),signal});
+      let raw = await this.client.trajectory(id,{force:Boolean(force),refreshSummary:Boolean(forceSession),summary:bypassCache?undefined:(summaryNow||undefined),signal});
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
       if(this.onTrajectory&&scope){try{const proj=this.resolveProject(id);await this.onTrajectory(scope,id,raw,proj,summaryNow?.lastModifiedTime||this.client?.reader?.summaries?.[id]?.lastModifiedTime||null);this.trackSubagents(scope,epoch,id,proj);if(current())this.usagePersistenceError=false;}catch{if(current())this.usagePersistenceError=true;}}
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
@@ -256,6 +257,7 @@ export class MetricsStore {
           context: fresh.context,
           contextRestored: false,
           restoredFromHistory: true,
+          liveTimingFresh: true,
           savedAt: entry.savedAt || null,
         };
         if (fresh.context) {

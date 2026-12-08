@@ -238,3 +238,34 @@ test('immutable historical generators without stepIndices do not rewind incremen
  assert.equal(genCall[1].generatorMetadataOffset,9);
  assert.equal(stepCall[1].stepOffset,10);
 });
+test('refreshSummary stays incremental and cold loads catch up trailing steps emitted mid-transfer',async()=>{
+ const {client,state}=fixture();
+ state.steps=[{type:'USER_INPUT',i:0},{type:'PLANNER_RESPONSE',i:1},{type:'RUN_COMMAND',i:2},{type:'PLANNER_RESPONSE',i:3}];
+ state.generators=[{i:0,stepIndices:[1]},{i:1,stepIndices:[3]}];
+ state.summary=summary(4,'CASCADE_RUN_STATUS_RUNNING');
+ // Simulate a 5th step + 3rd generator arriving while cold fetchSteps(offset:0) is in flight
+ let coldStepsDone=false;
+ const orig=client.call.bind(client);
+ client.call=async(m,b={})=>{
+  if(m==='GetCascadeTrajectorySteps'&&b.stepOffset===0&&!coldStepsDone){
+   coldStepsDone=true;
+   const firstPage=state.steps.slice(0,4);
+   state.steps.push({type:'PLANNER_RESPONSE',i:4});
+   state.generators.push({i:2,stepIndices:[4]});
+   return {steps:firstPage};
+  }
+  return orig(m,b);
+ };
+ const cold=await client.trajectory(id);
+ assert.equal(cold.trajectory.steps.length,5,'Cold load catches up 1 trailing step instead of throwing away the whole transfer');
+ assert.equal(cold.trajectory.generatorMetadata.length,3);
+ // refreshSummary (used by forceSession) refreshes GetAllCascadeTrajectories while staying incremental
+ state.calls=[];
+ state.steps.push({type:'RUN_COMMAND',i:5});
+ state.summary=summary(6,'CASCADE_RUN_STATUS_RUNNING','2026-10-13T01:05:00Z');
+ const inc=await client.trajectory(id,{refreshSummary:true});
+ assert.equal(inc.trajectory.steps.length,6);
+ assert.ok(state.calls.some(([m])=>m==='GetAllCascadeTrajectories'));
+ const stepCall=state.calls.find(([m])=>m==='GetCascadeTrajectorySteps');
+ assert.ok(stepCall[1].stepOffset>0,`refreshSummary must stay incremental, got offset ${stepCall[1].stepOffset}`);
+});

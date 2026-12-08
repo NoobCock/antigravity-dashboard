@@ -488,6 +488,10 @@ test('traces live /compact retries from logs, weaves settled CHECKPOINT logs, an
   assert.equal(mDone.recentTrace.at(-1).kind, 'compact');
   assert.equal(mDone.recentTrace.at(-1).status, 'done');
 
+  // Even if host status is still settling briefly after a standalone /compact checkpoint completes, never enter TTFT wait
+  const mSettlingCompact = trajectoryMetrics({ ...settledCompact, status: 'CASCADE_RUN_STATUS_RUNNING' });
+  assert.equal(mSettlingCompact.liveTiming.waitingFirstToken, false);
+
   const afterFailure = {
     status: 'CASCADE_RUN_STATUS_RUNNING',
     lastUserInputTime: '2026-12-01T14:25:00Z',

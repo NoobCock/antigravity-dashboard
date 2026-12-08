@@ -617,10 +617,20 @@ export function trajectoryMetrics(response) {
           waitingFirstToken = true;
           firstTokenWaitStartedAt = activeModelStartedAt;
           waitingRequestKey = lastUserInputStep >= 0 ? `req-after:${lastUserInputStep}` : 'req-after:init';
-        } else if (isToolStep(steps[lastActorIdx]) || isCheckpointStep(steps[lastActorIdx])) {
+        } else if (isToolStep(steps[lastActorIdx])) {
           waitingFirstToken = true;
           firstTokenWaitStartedAt = activeModelStartedAt;
           waitingRequestKey = `req-after:${lastActorIdx}`;
+        } else if (isCheckpointStep(steps[lastActorIdx])) {
+          const turnSlice = steps.slice(lastUserInputStep + 1, lastActorIdx);
+          const standaloneCompactDone = isCompletedCheckpoint(steps[lastActorIdx])
+            && turnSlice.some(isCompactSystemStep)
+            && !turnSlice.some(st => isPlannerStep(st) || isToolStep(st));
+          if (!standaloneCompactDone) {
+            waitingFirstToken = true;
+            firstTokenWaitStartedAt = activeModelStartedAt;
+            waitingRequestKey = `req-after:${lastActorIdx}`;
+          }
         } else {
           const s = steps[lastActorIdx];
           const statusStr = String(s?.status || '');

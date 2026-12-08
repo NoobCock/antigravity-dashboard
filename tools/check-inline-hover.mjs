@@ -236,6 +236,44 @@ try{
     await page.clock.runFor(500);
     const t1=parseFloat(await ttftVal.textContent());
     assert.ok(t1>=t0+0.4,`Optimistic First Token stopwatch must keep ticking while red Stop square is visible: ${t0} -> ${t1}`);
+
+    // /compact finishes with no new assistant message (requests unchanged, restoredFromHistory: true): Stop disappears -> must exit TTFT wait immediately
+    const nowCompact=await page.evaluate(()=>Date.now());
+    metrics={
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:4,steps:8,requests:3,measuredRequests:3,
+        tps:95,outputTps:95,latestOutputTps:92,tpsHistory:[{tps:95,duration:4}],
+        modelSeconds:12,toolSeconds:2,ttftSeconds:1.2,latestTtftSeconds:1.1,
+        counts:{responseOutput:300,thinkingOutput:120},cache:null,context:null,
+        liveTiming:{isRunning:true,activeModelStartedAt:new Date(nowCompact-400).toISOString(),activeToolStartedAt:null,waitingFirstToken:true,firstTokenWaitStartedAt:new Date(nowCompact-400).toISOString(),waitingRequestKey:'req-after:7'},
+        liveActivity:{stage:'compacting',subStage:'compacting',tool:'/compact',startedAt:new Date(nowCompact-400).toISOString(),waitSince:new Date(nowCompact-400).toISOString(),retryAttempts:0,activeToolCount:0,streamBytes:0},
+        liveStream:null,
+      },
+    };
+    await page.clock.runFor(1100);
+    assert.equal(await chip(page,'speed').getAttribute('data-mode'),'ttft');
+    metrics={
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:4,steps:9,requests:3,measuredRequests:3,
+        tps:95,outputTps:95,latestOutputTps:92,tpsHistory:[{tps:95,duration:4}],
+        modelSeconds:12,toolSeconds:2,ttftSeconds:1.2,latestTtftSeconds:1.1,
+        counts:{responseOutput:300,thinkingOutput:120},cache:null,context:null,
+        restoredFromHistory:true,liveTimingFresh:true,
+        liveTiming:{isRunning:false,activeModelStartedAt:null,activeToolStartedAt:null,waitingFirstToken:false,firstTokenWaitStartedAt:null,waitingRequestKey:null},
+        liveActivity:null,liveStream:null,
+      },
+    };
+    await page.evaluate(()=>{
+      const btn=document.querySelector('.send');
+      btn.setAttribute('aria-label','Send');
+      btn.textContent='Send';
+    });
+    await page.clock.runFor(1200);
+    assert.equal(await chip(page,'speed').getAttribute('data-mode'),'tps','Post-/compact idle without assistant message must exit TTFT wait back to TPS mode');
+    assert.equal(await ttftLabel.textContent(),'Avg TTFT');
+    assert.equal(await ttftCell.evaluate(el=>el.classList.contains('ttft-waiting')),false);
   },{
     initialMetrics:{
       connection:'live',groups:[],

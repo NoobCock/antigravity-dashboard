@@ -986,8 +986,8 @@ module.exports = function installAgPulseInlineWidget() {
     if(!cbox?.isConnected)return null;
     const boxTop=cbox.getBoundingClientRect().top;
     if(boxTop<=40)return null;
-    const rescanBudget=anchorTrack.domDirty?180:420;
-    if(el&&el.isConnected&&now-anchorTrack.scanAt<rescanBudget){
+    const rescanBudget=el?(anchorTrack.domDirty?1400:2500):(anchorTrack.domDirty?600:1200);
+    if(el&&el.isConnected){
       txt=(el.textContent||'').trim();
       if(txt.length>=2&&txt.length<=140&&!el.closest('[hidden],[inert]')){
         er=el.getBoundingClientRect();
@@ -1001,6 +1001,7 @@ module.exports = function installAgPulseInlineWidget() {
       el=null;
     }
     if(!el){
+      if(now-anchorTrack.scanAt<rescanBudget)return null;
       anchorTrack.scanAt=now;
       anchorTrack.domDirty=false;
       el=findHostWorkingEl(cbox,boxTop);
@@ -1113,23 +1114,33 @@ module.exports = function installAgPulseInlineWidget() {
     if(!scope||!scope.isConnected)return null;
     let shimmerMatch=null,shimmerTop=-1;
     let fallbackMatch=null,fallbackTop=-1;
-    // Walk bottom-up: active Working indicator sits right above composer, so once we
-    // lock shimmerTop we cull 99% of historical chat spans before getComputedStyle.
+    // Walk bottom-up with a hard cap: active Working indicator sits right above composer;
+    // never force layout across 50k historical chat nodes in 15k-step conversations.
     const nodes=scope.querySelectorAll('span,div,p,button');
+    let checked=0,seenInView=false,aboveStreak=0;
     for(let i=nodes.length-1;i>=0;i--){
       const el=nodes[i];
       if(el.childElementCount>4)continue;
-      if(el===node||node?.contains(el)||el.hasAttribute?.('data-ag-pulse-bar')||el.closest?.('[data-ag-pulse-bar]')||cbox.contains(el)||el.contains(cbox))continue;
+      if(el===node||node?.contains(el)||cbox.contains(el)||el.contains(cbox))continue;
+      const rawTxt=el.textContent||'';
+      if(rawTxt.length<2||rawTxt.length>220)continue;
+      const txt=rawTxt.trim();
+      if(txt.length<2||txt.length>140)continue;
+      if(++checked>360)break;
+      const r=el.getBoundingClientRect();
+      if(r.width<=0||r.height<=0||r.height>54)continue;
+      if(r.bottom<16){
+        if(seenInView&&++aboveStreak>=24)break;
+        continue;
+      }
+      if(r.top<16||r.bottom>boxTop+6)continue;
+      seenInView=true;aboveStreak=0;
+      if(shimmerMatch&&r.top<shimmerTop)continue;
+      if(r.right<boxRect.left-40||r.left>boxRect.right+40)continue;
+      if(el.hasAttribute?.('data-ag-pulse-bar')||el.closest?.('[data-ag-pulse-bar]'))continue;
       if(el.closest('[data-media-drop-scope="subpane"]')!==mySubpane)continue;
       if(myCascade&&el.closest('[data-cascade-id]')&&el.closest('[data-cascade-id]')!==myCascade)continue;
       if(el.firstElementChild&&el.querySelector('div,p,ul,ol,table,pre,blockquote,section,article'))continue;
-      const txt=(el.textContent||'').trim();
-      if(!txt||txt.length<2||txt.length>140)continue;
-      const r=el.getBoundingClientRect();
-      if(r.width<=0||r.height<=0||r.height>54)continue;
-      if(r.top<16||r.bottom>boxTop+6)continue;
-      if(shimmerMatch&&r.top<shimmerTop)continue;
-      if(r.right<boxRect.left-40||r.left>boxRect.right+40)continue;
       if(el.closest('pre,code,[hidden],[inert],[role="dialog"],[role="menu"],[data-ag-pulse-quota-ext]'))continue;
       const cs=getComputedStyle(el);
       if(cs.visibility==='hidden'||cs.opacity==='0')continue;
@@ -1782,6 +1793,14 @@ module.exports = function installAgPulseInlineWidget() {
         if(cardName==='speed')renderTpsChart();
       }
       if(!pending)refresh(false,{sessionOnly:true,forceSession:true});
+      else{
+        const ep=requestEpoch;
+        refreshRequest?.finally(()=>{
+          if(!disposed&&ep===requestEpoch&&!composerBusy&&(data?.speed?.liveTiming?.isRunning||ttftState.phase==='waiting')){
+            refresh(false,{sessionOnly:true,forceSession:true});
+          }
+        });
+      }
     }
   }
   function syncTtftState(speed){
@@ -1799,7 +1818,7 @@ module.exports = function installAgPulseInlineWidget() {
     const lt=speed.liveTiming,ls=speed.liveStream;
     const reqs=typeof speed.requests==='number'?speed.requests:0;
     const stopActive=composerBusy||(composer?isComposerStopVisible():false);
-    const provisional=Boolean(speed._cached||speed.speedRefreshing||speed.restoredFromHistory);
+    const provisional=Boolean(speed._cached||speed.speedRefreshing||(speed.restoredFromHistory&&speed.liveTimingFresh!==true));
     if(lt?.isRunning&&lt?.waitingFirstToken){
       const parsed=lt.firstTokenWaitStartedAt?Date.parse(lt.firstTokenWaitStartedAt):NaN;
       const key=lt.waitingRequestKey||'';
@@ -1855,8 +1874,8 @@ module.exports = function installAgPulseInlineWidget() {
         rememberTtft(ttftState);
         return;
       }
-      if(!provisional&&(lt?.isRunning||!stopActive||now>=(ttftState.optimisticUntilMs||0))){
-        if(!lt?.isRunning&&stopActive&&provisional){rememberTtft(ttftState);return;}
+      const optimisticActive=ttftState.waitKey==='optimistic'&&stopActive&&now<(ttftState.optimisticUntilMs||0);
+      if((!provisional||!stopActive)&&(lt?.isRunning||!optimisticActive)){
         ttftState.phase='idle';
         ttftState.waitKey='';
         ttftState.optimisticUntilMs=0;
@@ -1916,6 +1935,13 @@ module.exports = function installAgPulseInlineWidget() {
     const speed=data?.speed;
     const lt=speed?.liveTiming;
     const running=Boolean(lt?.isRunning);
+    if(ttftState.phase==='waiting'&&!running&&!composerBusy&&(ttftState.waitKey!=='optimistic'||!ttftState.optimisticUntilMs||now>=ttftState.optimisticUntilMs)){
+      ttftState.phase='idle';
+      ttftState.waitKey='';
+      ttftState.optimisticUntilMs=0;
+      rememberTtft(ttftState);
+      expiredHold=true;
+    }
     const m=liveSecondsValue(speed?.modelSeconds,running?lt?.activeModelStartedAt:null);
     const tl=liveSecondsValue(speed?.toolSeconds,running?lt?.activeToolStartedAt:null);
     const waitingTtft=ttftState.phase==='waiting';
@@ -2756,7 +2782,8 @@ module.exports = function installAgPulseInlineWidget() {
       if(data?.speed&&isModelActivelyGenerating(data.speed)){
         sampleLiveStreamingTps();
       }
-      if(!document.hidden&&(data?.speed?.liveTiming?.isRunning||composerBusy)&&Date.now()-lastFetch>=Math.max(450,sampleIntervalMs-50)){
+      const errBackoff=data?.sessionError&&!data?.speed?.liveTiming?.isRunning?2500:0;
+      if(!document.hidden&&(data?.speed?.liveTiming?.isRunning||composerBusy)&&Date.now()-lastFetch>=Math.max(450,sampleIntervalMs-50,errBackoff)){
         refresh(false,{sessionOnly:true,forceSession:Boolean(composerBusy&&!data?.speed?.liveTiming?.isRunning)});
       }
     },sampleIntervalMs);
@@ -3536,10 +3563,11 @@ module.exports = function installAgPulseInlineWidget() {
     }
     syncBarIds();
   }
-  function scheduleReconcile(throttled=false){
+  function scheduleReconcile(throttled=false,quiet=false){
     if(pageDisposed||reconcileFrame!==null)return;
     if(throttled===true&&bars.length){
-      const wait=90-(Date.now()-lastReconcileAt);
+      const minGap=quiet&&bars.every(b=>b.node?.isConnected&&b.composer?.row?.isConnected&&(!b.composer?.editor||b.composer.editor.isConnected))?500:90;
+      const wait=minGap-(Date.now()-lastReconcileAt);
       if(wait>0){
         if(reconcileTimer===null)reconcileTimer=setTimeout(()=>{reconcileTimer=null;scheduleReconcile(false);},wait);
         return;
@@ -3549,7 +3577,7 @@ module.exports = function installAgPulseInlineWidget() {
     reconcileFrame=requestAnimationFrame(()=>{reconcileFrame=null;lastReconcileAt=Date.now();reconcileBars();});
   }
   const observer=new MutationObserver(records=>{
-    let layoutDirty=false,relevant=false;
+    let layoutDirty=false,popupRelevant=nativeUsageInjected,structuralDirty=false;
     const touchedBars=new Set();
     for(const record of records){
       const tEl=record.target;
@@ -3561,14 +3589,23 @@ module.exports = function installAgPulseInlineWidget() {
       }
       if(hostEl instanceof Element&&(hostEl.hasAttribute('data-ag-pulse-quota-ext')||hostEl.closest('[data-ag-pulse-quota-ext]')))continue;
       if(record.type==='attributes'&&['data-ag-pulse-usage-popup','data-ag-pulse-has-est','data-ag-pulse-quota-level'].includes(record.attributeName))continue;
-      relevant=true;
-      if(!layoutDirty&&(!(hostEl instanceof Element&&hostEl.closest('[data-base-ui-portal]'))||(record.type==='childList'&&hostEl instanceof Element&&hostEl.hasAttribute('data-base-ui-portal'))))layoutDirty=true;
+      const inPortal=hostEl instanceof Element&&Boolean(hostEl.closest('[data-base-ui-portal],[role="menu"],[role="dialog"]'));
+      if(!popupRelevant){
+        if(inPortal||hostEl===document.body||hostEl===document.documentElement)popupRelevant=true;
+        else if(record.type==='childList'&&record.addedNodes.length){
+          for(const n of record.addedNodes){
+            if(n instanceof Element&&(n.matches('[data-base-ui-portal],[role="menu"],[role="dialog"]')||n.hasAttribute('data-ag-pulse-usage-popup'))){popupRelevant=true;break;}
+          }
+        }
+      }
+      if(!structuralDirty&&(hostEl===document.body||hostEl===document.documentElement||(record.type==='attributes'&&(record.attributeName==='data-cascade-id'||record.attributeName==='data-testid'||record.attributeName==='contenteditable'))))structuralDirty=true;
+      if(!layoutDirty&&(!inPortal||(record.type==='childList'&&hostEl instanceof Element&&hostEl.hasAttribute('data-base-ui-portal'))))layoutDirty=true;
     }
     if(touchedBars.size||layoutDirty){
       for(const b of bars)b.onMutation(touchedBars.has(b),layoutDirty);
     }
-    if(layoutDirty)scheduleReconcile(true);
-    if(relevant)scheduleNativeUsageSync();
+    if(layoutDirty)scheduleReconcile(true,!structuralDirty&&touchedBars.size===0);
+    if(popupRelevant)scheduleNativeUsageSync();
   });
   observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class','hidden','inert','disabled','title','data-cascade-id','data-testid','data-tooltip-id','aria-label','role','contenteditable','data-side']});
   const onKey=e=>{for(const b of bars)b.onKey(e);};

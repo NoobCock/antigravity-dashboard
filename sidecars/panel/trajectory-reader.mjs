@@ -134,7 +134,7 @@ export class TrajectoryReader {
   }
   return s;
  }
- async read(id,{summary:provided,force=false,signal=null}={}){
+ async read(id,{summary:provided,force=false,refreshSummary=false,signal=null}={}){
   if(signal?.aborted){const err=new Error('请求已取消');err.name='AbortError';throw err;}
   const endpoint=await this.client.discover();
   if(!this.endpoint||['pid','port','csrf'].some(k=>this.endpoint[k]!==endpoint[k])){this.reset();this.endpoint=endpoint;}
@@ -165,7 +165,7 @@ export class TrajectoryReader {
     if(!current())throw unavailable();
   };
   entry.pending=(async()=>{
-   const summary=await this.summary(id,provided,force);assertCurrent();
+   const summary=await this.summary(id,provided,force||refreshSummary);assertCurrent();
    const count=summary.stepCount===undefined?null:Number(summary.stepCount);if(count!==null&&(!Number.isSafeInteger(count)||count<0))throw new Error('会话统计分页数量无效');
    const mark=JSON.stringify([count,summary.lastModifiedTime,summary.status,summary.lastUserInputStepIndex]);
    const old=entry.data;
@@ -285,9 +285,24 @@ export class TrajectoryReader {
    };
    // Fetch steps and generator metadata concurrently to halve cold-load latency.
    await Promise.all([fetchSteps(),fetchGenerators()]);
+   // If the conversation emitted 1-2 new steps while a large cold load was in flight,
+   // fetch just that tiny tail instead of throwing away 50+ MB of downloaded history.
+   for(let pass=0;pass<2;pass++){
+    let maxRef=-1;
+    for(const g of generators){
+     for(const idx of g?.stepIndices||[])if(Number.isInteger(idx)&&idx>maxRef)maxRef=idx;
+    }
+    if(maxRef<steps.length)break;
+    check();
+    const tail=await this.client.call('GetCascadeTrajectorySteps',{cascadeId:id,stepOffset:steps.length,trajectoryVerbosity:3},true,controller.signal);
+    check();
+    const items=tail.steps||[];
+    if(!Array.isArray(items)||!items.length)break;
+    appendSteps(items);
+   }
    const bytes=WRAPPER_BYTES+stepBytes+genBytes;
    if(bytes>this.budgetBytes)throw new Error('会话统计数据超过内存预算');
-   // A growing host may return newer metadata than the step-count snapshot.
+   // A growing host may still return newer metadata than flushed steps.
    // Do not cache or persist a mixed/incomplete revision.
    if(generators.some(g=>(g.stepIndices||[]).some(i=>Number.isInteger(i)&&i>=steps.length)))throw new Error('会话仍在更新，请等待下一次刷新');
    const value={trajectory:{cascadeId:id,steps,generatorMetadata:generators},numTotalSteps:steps.length,numTotalGeneratorMetadata:generators.length,status:summary.status,...(summary.lastUserInputTime?{lastUserInputTime:summary.lastUserInputTime}:{})};
