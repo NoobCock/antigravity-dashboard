@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 — 2026-12-09
+
+- Split TPS, chart history, average TTFT, and Last/Avg stats independently by model, thinking effort, and internal `responseModel` ID (merging cumulatively when switching back to a previously used model), display the active internal model ID (e.g. `gemini-4-neon-r`) in the TPS window, and show an interactive per-model TPS list whenever a session uses 2+ models or effort tiers.
+- Remove the model name tag from the right side of the `Context window` card heading across desktop, IDE, and standalone panel, and stop historical `partialRequests` from permanently triggering the `Partial records` warning in Token usage.
+- Fix the bottom TPS chip getting stuck in TTFT wait mode after `/compact` completes with no assistant message (`liveTimingFresh` propagation, settled check in `isSavedFreshForSummary`, and follow-up refresh when the Stop button clears mid-poll).
+- Eliminate ultra-long-conversation streaming stalls and dashboard crashes by keeping `forceSession` incremental, catching up 1–2 trailing steps emitted mid-cold-load instead of discarding the transfer, and bounding DOM anchor/mutation scans during streaming.
+
 ## 0.13.2 — 2026-12-05
 
 - Aggregate `UsageLedger.summary()` across all local account scopes with request-ID deduplication so switching accounts preserves full Token Usage history (`Today` / `This week` / `This month` / `All time`, `Activity`, `Details`, and `Projects`) while keeping per-account quota/billing estimation (`UsageLedger.records(scope)` / `QuotaEstimator`) strictly isolated.
