@@ -567,3 +567,51 @@ test('pre-viewable thinking, buffered tool payloads, and PENDING tool steps neve
   assert.equal(m.recentTrace[0].thinkingTokens, 361);
   assert.equal(m.recentTrace[0].responseTokens, 376);
 });
+
+test('recalculates TPS independently per model/thinking effort, preserves internal responseModel IDs, and merges returning models', () => {
+  const m = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-09T01:00:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: '2026-12-09T01:00:00Z', viewableAt: '2026-12-09T01:00:02Z', finishedGeneratingAt: '2026-12-09T01:00:10Z' }, plannerResponse: { response: 'a' } },
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-09T01:01:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: '2026-12-09T01:01:00Z', viewableAt: '2026-12-09T01:01:01Z', finishedGeneratingAt: '2026-12-09T01:01:05Z' }, plannerResponse: { response: 'b' } },
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-09T01:02:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: '2026-12-09T01:02:00Z', viewableAt: '2026-12-09T01:02:04Z', finishedGeneratingAt: '2026-12-09T01:02:10Z' }, plannerResponse: { response: 'c' } },
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-09T01:03:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: '2026-12-09T01:03:00Z', viewableAt: '2026-12-09T01:03:01Z', finishedGeneratingAt: '2026-12-09T01:03:05Z' }, plannerResponse: { response: 'd' } },
+      ],
+      generatorMetadata: [
+        // Turn 1: Carbon (Medium), 10s total, 400 out -> 40 tok/s, TTFT 2s
+        { stepIndices: [1], chatModel: { model: 'MODEL_PLACEHOLDER_M437', modelDisplayName: 'Gemini 4 Carbon (Medium)', responseModel: 'gemini-4-carbon', timeToFirstToken: '2s', streamingDuration: '8s', usage: { inputTokens: '100', outputTokens: '400', responseOutputTokens: '400', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'm1' } } },
+        // Turn 2: Carbon (High), 5s total, 500 out -> 100 tok/s, TTFT 1s
+        { stepIndices: [3], chatModel: { model: 'MODEL_PLACEHOLDER_M427', modelDisplayName: 'Gemini 4 Carbon (High)', responseModel: 'gemini-4-carbon', timeToFirstToken: '1s', streamingDuration: '4s', usage: { inputTokens: '100', outputTokens: '500', responseOutputTokens: '500', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'm2' } } },
+        // Turn 3: Neon (XHigh), 10s total, 200 out -> 20 tok/s, TTFT 4s, internal id gemini-4-neon-r
+        { stepIndices: [5], chatModel: { model: 'MODEL_PLACEHOLDER_M535', modelDisplayName: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon-r', timeToFirstToken: '4s', streamingDuration: '6s', usage: { inputTokens: '100', outputTokens: '200', responseOutputTokens: '200', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'm3' } } },
+        // Turn 4: Back to Carbon (High), 5s total, 300 out -> cumulative Carbon (High) = 800 / 10s = 80 tok/s, TTFT 1s
+        { stepIndices: [7], chatModel: { model: 'MODEL_PLACEHOLDER_M427', modelDisplayName: 'Gemini 4 Carbon (High)', responseModel: 'gemini-4-carbon', timeToFirstToken: '1s', streamingDuration: '4s', usage: { inputTokens: '100', outputTokens: '300', responseOutputTokens: '300', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'm4' } } },
+      ],
+    },
+  });
+  assert.equal(m.model, 'Gemini 4 Carbon (High)');
+  assert.equal(m.modelId, 'gemini-4-carbon');
+  assert.equal(m.modelTps.length, 3);
+  assert.equal(m.modelTps[0].active, true);
+  assert.equal(m.modelTps[0].model, 'Gemini 4 Carbon (High)');
+  assert.equal(m.modelTps[0].requests, 2);
+  assert.equal(Math.round(m.workingTps), 80);
+  assert.equal(m.ttftSeconds, 1);
+  // Session-wide workingSeconds keeps all 4 turns (10 + 5 + 10 + 5 = 30s)
+  assert.equal(m.workingSeconds, 30);
+  assert.equal(m.activeModelWorkingSeconds, 10);
+  assert.equal(m.activeModelOutputTokens, 800);
+  const neon = m.modelTps.find(x => x.modelId === 'gemini-4-neon-r');
+  assert.ok(neon);
+  assert.equal(Math.round(neon.workingTps), 20);
+  assert.equal(neon.ttftSeconds, 4);
+  const med = m.modelTps.find(x => x.model === 'Gemini 4 Carbon (Medium)');
+  assert.ok(med);
+  assert.equal(Math.round(med.workingTps), 40);
+  assert.equal(med.ttftSeconds, 2);
+});

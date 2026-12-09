@@ -7,7 +7,7 @@ import { RATE_VERSION, RATE_REASONS } from './rate-quality.mjs';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SCOPE = /^[0-9a-f]{64}$/;
-const numeric = ['steps','rounds','requests','measuredRequests','missingTiming','tps','latestTps','outputTps','latestOutputTps','workingTps','latestWorkingTps','workingSeconds','streamingSeconds','modelSeconds','toolSeconds','ttftSeconds','latestTtftSeconds','excludedTiming','rateWarnings'];
+const numeric = ['steps','rounds','requests','measuredRequests','missingTiming','tps','latestTps','outputTps','latestOutputTps','workingTps','latestWorkingTps','workingSeconds','activeModelWorkingSeconds','activeModelOutputTokens','streamingSeconds','modelSeconds','toolSeconds','ttftSeconds','latestTtftSeconds','excludedTiming','rateWarnings'];
 const counts = ['input','output','responseOutput','thinkingOutput','cacheRead','cacheWrite'];
 const cache = ['inputTokens','cachedTokens','cacheWriteTokens','uncachedTokens','outputTokens','measuredRequests','missingRequests','totalTokens','hitRate'];
 const PHASE_IDS = new Set(['wait','retry','thinking','output','read','edit','cmd','search','mcp','compacting','other']);
@@ -28,6 +28,8 @@ export function safeMetrics(value, conversationId) {
   result.cache.complete = value.cache?.complete === true;
   result.rateBasis = value.rateBasis === 'response' ? 'response' : 'all-output';
   result.model = typeof value.model === 'string' ? value.model.slice(0,256) : null;
+  result.modelId = typeof value.modelId === 'string' ? value.modelId.slice(0,128) : null;
+  result.activeModelKey = typeof value.activeModelKey === 'string' ? value.activeModelKey.slice(0,256) : null;
   result.status = typeof value.status === 'string' && /^[A-Z0-9_]+$/.test(value.status) ? value.status : null;
   result.context = safeContext(value.context) || null;
   result.tpsHistory = Array.isArray(value.tpsHistory)
@@ -39,6 +41,35 @@ export function safeMetrics(value, conversationId) {
     ? value.workingHistory.slice(-30)
       .filter(p => p && typeof p === 'object' && number(p.tps) && number(p.duration))
       .map(p => ({ tps: p.tps, duration: p.duration, ...(number(p.tokens) ? { tokens: p.tokens } : {}) }))
+    : [];
+  result.modelTps = Array.isArray(value.modelTps)
+    ? value.modelTps.slice(0, 24)
+      .filter(m => m && typeof m === 'object' && typeof m.key === 'string' && m.key.length > 0)
+      .map(m => ({
+        key: m.key.slice(0, 256),
+        model: typeof m.model === 'string' ? m.model.slice(0, 128) : 'Unknown',
+        modelId: typeof m.modelId === 'string' && m.modelId ? m.modelId.slice(0, 128) : null,
+        active: m.active === true,
+        requests: number(m.requests) ? m.requests : 0,
+        measuredRequests: number(m.measuredRequests) ? m.measuredRequests : 0,
+        outputTokens: number(m.outputTokens) ? m.outputTokens : 0,
+        workingSeconds: number(m.workingSeconds) ? m.workingSeconds : 0,
+        workingTps: number(m.workingTps) ? m.workingTps : null,
+        latestWorkingTps: number(m.latestWorkingTps) ? m.latestWorkingTps : null,
+        workingHistory: Array.isArray(m.workingHistory)
+          ? m.workingHistory.slice(-30).filter(p => p && typeof p === 'object' && number(p.tps) && number(p.duration)).map(p => ({ tps: p.tps, duration: p.duration, ...(number(p.tokens) ? { tokens: p.tokens } : {}) }))
+          : [],
+        tps: number(m.tps) ? m.tps : null,
+        latestTps: number(m.latestTps) ? m.latestTps : null,
+        outputTps: number(m.outputTps) ? m.outputTps : null,
+        latestOutputTps: number(m.latestOutputTps) ? m.latestOutputTps : null,
+        tpsHistory: Array.isArray(m.tpsHistory)
+          ? m.tpsHistory.slice(-30).filter(p => p && typeof p === 'object' && number(p.tps) && number(p.duration)).map(p => ({ tps: p.tps, duration: p.duration }))
+          : [],
+        ttftSeconds: number(m.ttftSeconds) ? m.ttftSeconds : null,
+        latestTtftSeconds: number(m.latestTtftSeconds) ? m.latestTtftSeconds : null,
+        latestRateStatus: ['ok','missing','unreliable'].includes(m.latestRateStatus) ? m.latestRateStatus : 'missing',
+      }))
     : [];
   result.workBreakdown = value.workBreakdown && typeof value.workBreakdown === 'object'
     ? {
@@ -90,6 +121,9 @@ export function safeMetrics(value, conversationId) {
     result.tps = result.latestTps = result.outputTps = result.latestOutputTps = result.workingTps = result.latestWorkingTps = result.workingSeconds = result.streamingSeconds = null;
     result.tpsHistory = [];
     result.workingHistory = [];
+    result.modelTps = [];
+    result.activeModelWorkingSeconds = null;
+    result.activeModelOutputTokens = null;
     result.workBreakdown = null;
     result.measuredRequests = 0;
     result.latestRateStatus = 'legacy';
@@ -124,7 +158,7 @@ export class SessionHistory {
     if (!scope) return null;
     try {
       const text = await readFile(this.file(scope,id),'utf8');
-      if (text.length > 65536) return null;
+      if (text.length > 131072) return null;
       const record = JSON.parse(text);
       if (record.schema !== 1 || record.account !== scope || record.conversationId !== id.toLowerCase() || !Number.isFinite(Date.parse(record.savedAt))) return null;
       const metrics = safeMetrics(record.metrics,id);

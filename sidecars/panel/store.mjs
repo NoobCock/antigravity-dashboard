@@ -11,6 +11,7 @@ function isSavedFreshForSummary(saved, summary) {
   if (!saved || !summary || !usableMetrics(saved.metrics)) return false;
   if (saved.metrics.rateVersion !== RATE_VERSION || saved.metrics.complete !== true) return false;
   if (typeof saved.metrics.workingSeconds !== 'number' || !saved.metrics.workBreakdown) return false;
+  if (saved.metrics.requests > 0 && (!Array.isArray(saved.metrics.modelTps) || !saved.metrics.modelTps.length)) return false;
   if (!SETTLED_RUN.test(String(summary.status || ''))) return false;
   if (saved.metrics.liveTiming?.isRunning || (saved.metrics.status && !SETTLED_RUN.test(String(saved.metrics.status)))) return false;
   const count = Number(summary.stepCount);
@@ -251,6 +252,12 @@ export class MetricsStore {
                 latestWorkingTps: fresh.latestWorkingTps,
                 workingSeconds: fresh.workingSeconds,
                 workingHistory: fresh.workingHistory,
+                activeModelKey: fresh.activeModelKey,
+                activeModelWorkingSeconds: fresh.activeModelWorkingSeconds,
+                activeModelOutputTokens: fresh.activeModelOutputTokens,
+                model: fresh.model ?? entry.data.model,
+                modelId: fresh.modelId ?? entry.data.modelId,
+                modelTps: fresh.modelTps,
                 workBreakdown: fresh.workBreakdown,
               }
             : {}),

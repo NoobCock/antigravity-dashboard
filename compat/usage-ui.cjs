@@ -3139,7 +3139,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     text('coverage',w(`${full(value.requests)} 次请求${value.firstDate?'（'+value.firstDate+' 起）':''}`,`${full(value.requests)} req${value.firstDate?' (since '+value.firstDate+')':''}`));
     text('timezone',value.timeZone+(value.syncing?w('（同步中…）',' (Syncing…)'):''));
     const alerts=[];if(value.unknownRequests)alerts.push(w(`${value.unknownRequests} 次无日期 (${compact(value.unknownTokens)})`,`${value.unknownRequests} undated (${compact(value.unknownTokens)})`));
-    if(value.partialRequests||value.unreadableFiles||value.missingConversations||value.persistenceError)alerts.push(w('部分记录缺失','Partial records'));
+    if(value.unreadableFiles||value.missingConversations||value.persistenceError)alerts.push(w('部分记录缺失','Partial records'));
     $('alert').hidden=!alerts.length;text('alert',alerts.join(w('；','; ')));
     if(tab==='overview')renderHeat({animate:animateActive});else if(tab==='details')renderChart({animate:animateActive});else if(tab==='projects')renderProjects({animate:animateActive});else renderEstimate();
   }

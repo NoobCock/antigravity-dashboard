@@ -1,7 +1,7 @@
 // Load the production widget: copying its timer functions would miss DOM and
 // top-layer lifecycle failures when the host removes/replaces its composer.
 import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {dirname,join} from 'node:path';
@@ -963,6 +963,46 @@ try{
     assert.ok(Math.abs((initial.pr.top-afterScroll.pr.top)-60)<=2,`Expected ~60px delta, got ${initial.pr.top-afterScroll.pr.top}`);
     assert.ok(Math.abs(afterScroll.pr.top+(afterScroll.pr.height/2)-(afterScroll.wr.top+afterScroll.wr.height/2))<=2,'Pill stays vertically centered on Working text after scroll');
   },{realTimers:true});
+  await check('TPS card displays internal model ID, switches per-model TPS breakdown, and Context window hides model name',async page=>{
+    await chip(page,'context').click();
+    assert.equal(await host(page).locator('#context-model').count(),0,'Context window heading must not show model name');
+    await chip(page,'speed').click();
+    await host(page).locator('#speed-model-id').filter({hasText:'gemini-4-neon-r'}).waitFor();
+    assert.equal(await host(page).locator('#speed-model-name').textContent(),'Gemini 4 Neon (XHigh)');
+    assert.equal(await host(page).locator('#speed-hero-tps').textContent(),'42.5');
+    assert.equal(await host(page).locator('#ttft').textContent(),'3.20s');
+    assert.equal(await host(page).locator('#speed-models').isVisible(),true);
+    const rows=host(page).locator('.speed-model-row');
+    assert.equal(await rows.count(),3);
+    // Click second model (Claude Opus 5.5) -> hero, TTFT, Last/Avg, and internal ID update while Model/Tool time stay session totals
+    await rows.nth(1).click();
+    assert.equal(await host(page).locator('#speed-model-id').textContent(),'claude-opus-5-5-high');
+    assert.equal(await host(page).locator('#speed-hero-tps').textContent(),'68.0');
+    assert.equal(await host(page).locator('#ttft').textContent(),'1.40s');
+    assert.equal(await host(page).locator('#model-time').textContent(),'24.00s');
+    await page.locator('#ag-pulse-status-bar').evaluate(el=>{const c=el.shadowRoot.getElementById('speed-card');c.scrollIntoView?.();});
+    await mkdir(join(repo,'.data'),{recursive:true});
+    await host(page).locator('#speed-card').screenshot({path:join(repo,'.data','speed-models-preview.png')});
+  },{
+    initialMetrics:{
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:6,steps:18,requests:12,measuredRequests:12,
+        model:'Gemini 4 Neon (XHigh)',modelId:'gemini-4-neon-r',activeModelKey:'Gemini 4 Neon (XHigh)|gemini-4-neon-r',
+        tps:42.5,outputTps:42.5,workingTps:42.5,latestWorkingTps:45.0,workingSeconds:40,activeModelWorkingSeconds:16,activeModelOutputTokens:680,
+        workingHistory:[{tps:40,duration:8},{tps:45,duration:8}],
+        modelSeconds:24,toolSeconds:8,ttftSeconds:3.2,latestTtftSeconds:3.1,
+        counts:{output:1800,responseOutput:1200,thinkingOutput:600},cache:null,
+        context:{usedTokens:120000,maxTokens:512000,usedFraction:0.234,remainingFraction:0.766,model:'Gemini 4 Neon (XHigh)'},
+        modelTps:[
+          {key:'Gemini 4 Neon (XHigh)|gemini-4-neon-r',model:'Gemini 4 Neon (XHigh)',modelId:'gemini-4-neon-r',active:true,requests:5,measuredRequests:5,outputTokens:680,workingSeconds:16,workingTps:42.5,latestWorkingTps:45,workingHistory:[{tps:40,duration:8},{tps:45,duration:8}],ttftSeconds:3.2,latestTtftSeconds:3.1,latestRateStatus:'ok'},
+          {key:'Claude Opus 5.5 (High)|claude-opus-5-5-high',model:'Claude Opus 5.5 (High)',modelId:'claude-opus-5-5-high',active:false,requests:4,measuredRequests:4,outputTokens:680,workingSeconds:10,workingTps:68,latestWorkingTps:71,workingHistory:[{tps:65,duration:5},{tps:71,duration:5}],ttftSeconds:1.4,latestTtftSeconds:1.3,latestRateStatus:'ok'},
+          {key:'Gemini 4 Carbon (Medium)|gemini-4-carbon',model:'Gemini 4 Carbon (Medium)',modelId:'gemini-4-carbon',active:false,requests:3,measuredRequests:3,outputTokens:440,workingSeconds:14,workingTps:31.4,latestWorkingTps:33,workingHistory:[{tps:30,duration:7},{tps:33,duration:7}],ttftSeconds:2.1,latestTtftSeconds:2.0,latestRateStatus:'ok'},
+        ],
+        liveTiming:{isRunning:false},liveStream:null,
+      },
+    },
+  });
   await check('detachment with native browser timers has no popover exception',async page=>{
     // Same reproducer that failed on PR c8a26a4, without a mocked clock.
     await chip(page,'speed').hover();await page.evaluate(()=>document.querySelector('.rounded-composer').remove());

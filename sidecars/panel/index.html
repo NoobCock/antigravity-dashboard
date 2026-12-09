@@ -52,6 +52,7 @@
           <span><svg class="icon"><use href="#gauge"/></svg><span data-i18n="session">Session</span></span>
           <div class="sample-pills" role="group" data-i18n-aria="tpsSampleRate" aria-label="Sample"><button type="button" class="sample-pill" data-sample-ms="500" aria-pressed="false">0.5s</button><button type="button" class="sample-pill" data-sample-ms="1000" aria-pressed="true">1s</button><button type="button" class="sample-pill" data-sample-ms="2000" aria-pressed="false">2s</button><button type="button" class="sample-pill" data-sample-ms="5000" aria-pressed="false">5s</button></div>
         </div>
+        <div class="speed-model-bar" id="speed-model-bar" hidden><span class="speed-model-name" id="speed-model-name"></span><code class="speed-model-id" id="speed-model-id"></code></div>
         <div class="tps-chart-box" id="tps-chart-box">
           <div class="tps-chart-meta"><span id="tps-chart-peak">—</span><span id="tps-chart-hover" class="tps-hover-readout"></span><span id="tps-chart-avg-label">—</span></div>
           <svg class="tps-chart-svg" id="tps-chart-svg" viewBox="0 0 288 84" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -63,6 +64,7 @@
           <div class="metric-cell" id="ttft-cell"><span class="cell-label"><span id="ttft-label" data-i18n="ttft">Avg TTFT</span></span><strong id="ttft">—</strong></div>
           <div class="metric-cell"><span class="cell-label" data-i18n="tpsLastSession">Last / Avg</span><strong id="tps-last-avg">—</strong></div>
         </div>
+        <div class="speed-models" id="speed-models" hidden><div class="speed-models-head"><span data-i18n="tpsModels">Models in session</span><span class="card-tag" id="speed-models-count"></span></div><div class="speed-models-list" id="speed-models-list" role="listbox"></div></div>
         <div class="work-section" id="work-section" data-stage="">
           <div class="work-trace-box" id="work-trace-box" hidden>
             <div class="work-trace-head"><span data-i18n="workTraceTitle">Live turn activity</span><span class="work-prev-fail" id="work-prev-fail" hidden></span></div>
@@ -86,7 +88,7 @@
         <dl><div><dt data-i18n="cacheRate">Cache hit</dt><dd id="cache-rate">—</dd></div><div><dt data-i18n="cacheMiss">Uncached</dt><dd id="cache-miss">—</dd></div><div><dt data-i18n="cacheRead">Cache read</dt><dd id="cache-read">—</dd></div><div><dt data-i18n="cacheOutput">Output</dt><dd id="cache-output">—</dd></div><div><dt data-i18n="tokens">Response / thinking</dt><dd id="token-detail">—</dd></div><div id="cache-write-row" hidden><dt data-i18n="cacheWrite">Cache write</dt><dd id="cache-write">—</dd></div></dl><p class="card-footnote" id="cache-note"></p>
       </article>
       <article class="detail-card" id="context-card" role="tabpanel" tabindex="0" aria-labelledby="context-tab" hidden>
-        <div class="card-heading"><span data-i18n="context">Context window</span><span class="card-tag" id="context-model">—</span></div>
+        <div class="card-heading"><span data-i18n="context">Context window</span></div>
         <div class="ctx-top"><strong id="context-summary">—</strong><span id="context-tokens">—</span></div>
         <div class="seg-track" role="progressbar" data-i18n-aria="context" id="context-track"><i id="context-fill"></i></div>
         <div class="ctx-breakdown" id="context-breakdown" hidden></div>

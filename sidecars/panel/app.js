@@ -25,7 +25,8 @@ let usageDashboard=null,usageGuideDismissed=false;
 const SAMPLE_OPTIONS=[500,1000,2000,5000];
 let sampleIntervalMs=SAMPLE_OPTIONS.includes(Number(localGet('ag-pulse-tps-interval')))?Number(localGet('ag-pulse-tps-interval')):1000;
 let tpsSeries=[],tpsSeriesConvo=null,tpsChartHoverIdx=null,sampleTimer=null;
-let streamState={stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,liveDecodeTps:null,lastCompletedReqs:-1,lastHistSig:''};
+let selectedModelKey=null,lastRenderedModelKey=null;
+let streamState={activeModelKey:null,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,liveDecodeTps:null,lastCompletedReqs:-1,lastHistSig:''};
 const TTFT_HOLD_MS=3800;
 const blankTtft=(convo=null)=>({convo,phase:'idle',waitKey:'',waitStartMs:0,holdValue:null,holdUntilMs:0,baseReqs:-1,lastSeenStepIdx:-1});
 const ttftStates=new Map();
@@ -239,14 +240,101 @@ const effectiveAvgTps = speed => typeof speed?.workingTps === 'number' && Number
 const effectiveLatestTps = speed => typeof speed?.latestWorkingTps === 'number' && Number.isFinite(speed.latestWorkingTps) ? speed.latestWorkingTps : (typeof speed?.latestOutputTps === 'number' && Number.isFinite(speed.latestOutputTps) ? speed.latestOutputTps : (typeof speed?.latestTps === 'number' && Number.isFinite(speed.latestTps) ? speed.latestTps : null));
 const isModelGenerating = speed => Boolean(speed?.liveTiming?.isRunning && (speed?.liveStream || (speed?.liveTiming?.activeModelStartedAt && !speed?.liveTiming?.activeToolStartedAt)));
 
+function resolveSpeedModelView(speed) {
+  const list = Array.isArray(speed?.modelTps) ? speed.modelTps : [];
+  const activeItem = list.find(m => m.active) || list[0] || null;
+  const selectedItem = (selectedModelKey && list.find(m => m.key === selectedModelKey)) || activeItem;
+  if (selectedModelKey && (!selectedItem || selectedItem.key !== selectedModelKey)) selectedModelKey = null;
+  const isViewingActive = !selectedItem || !activeItem || selectedItem.key === activeItem.key;
+  return { list, activeItem, item: selectedItem, isViewingActive };
+}
+function displayedTpsPoints(speed) {
+  const view = resolveSpeedModelView(speed);
+  if (view.isViewingActive || !view.item) return tpsSeries;
+  const src = view.item.workingHistory?.length ? view.item.workingHistory : (view.item.tpsHistory || []);
+  const allowZero = Boolean(view.item.workingHistory?.length);
+  const hist = src.map(p => p?.tps).filter(n => typeof n === 'number' && Number.isFinite(n) && (allowZero ? n >= 0 : n > 0));
+  if (hist.length) return hist.slice(-24);
+  const fallback = effectiveLatestTps(view.item) ?? effectiveAvgTps(view.item);
+  return fallback !== null ? [fallback] : [];
+}
+function animateSpeedModelSwap() {
+  if (reducedMotion.matches) return;
+  for (const id of ['strip-tps', 'model-time', 'tool-time', 'ttft', 'tps-last-avg']) {
+    const el = $(id);
+    el?.animate?.([{ opacity: 0.25, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0px)' }], { duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+  }
+}
+function renderSpeedModels(speed) {
+  const bar = $('speed-model-bar'), nameEl = $('speed-model-name'), idEl = $('speed-model-id');
+  const wrap = $('speed-models'), listEl = $('speed-models-list'), cntEl = $('speed-models-count');
+  const view = resolveSpeedModelView(speed);
+  const dispName = view.item?.model || speed?.model || '';
+  const dispId = view.item?.modelId || speed?.modelId || '';
+  if (bar && nameEl && idEl) {
+    const hasAny = Boolean(dispName || dispId);
+    bar.hidden = !hasAny;
+    if (hasAny) {
+      nameEl.textContent = dispName || dispId; nameEl.title = nameEl.textContent;
+      idEl.textContent = dispId || ''; idEl.title = dispId || '';
+    }
+  }
+  const nextModelKey = view.item?.key || (dispName || dispId ? `${dispName}|${dispId}` : null);
+  if (lastRenderedModelKey && nextModelKey && lastRenderedModelKey !== nextModelKey) animateSpeedModelSwap();
+  lastRenderedModelKey = nextModelKey;
+  if (!wrap || !listEl) return;
+  if (view.list.length < 2) {
+    wrap.hidden = true;
+    if (listEl.dataset.sig) { delete listEl.dataset.sig; listEl.replaceChildren(); }
+    return;
+  }
+  wrap.hidden = false;
+  if (cntEl) cntEl.textContent = String(view.list.length);
+  const selKey = view.item?.key || '';
+  const sig = view.list.map(m => `${m.key}:${m.active ? 1 : 0}:${m.requests}:${rate(effectiveAvgTps(m))}:${m.key === selKey ? 1 : 0}`).join('|') + '|' + language.language;
+  if (listEl.dataset.sig === sig && listEl.childElementCount === view.list.length) return;
+  listEl.dataset.sig = sig;
+  listEl.replaceChildren(...view.list.map(m => {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'speed-model-row'; btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(m.key === selKey));
+    const left = document.createElement('span'); left.className = 'speed-model-row-l';
+    const title = document.createElement('span'); title.className = 'speed-model-row-title';
+    const nm = document.createElement('span'); nm.textContent = m.model || m.modelId || '—'; nm.title = nm.textContent;
+    title.append(nm);
+    if (m.active) { const tag = document.createElement('span'); tag.className = 'speed-model-now'; tag.textContent = t('tpsCurrent'); title.append(tag); }
+    left.append(title);
+    if (m.modelId && m.modelId !== m.model) { const mid = document.createElement('code'); mid.className = 'speed-model-row-id'; mid.textContent = m.modelId; mid.title = m.modelId; left.append(mid); }
+    const right = document.createElement('span'); right.className = 'speed-model-row-r';
+    const avgM = effectiveAvgTps(m);
+    const tpsEl = document.createElement('strong'); tpsEl.className = 'speed-model-row-tps'; tpsEl.textContent = avgM !== null ? `${rate(avgM)} tok/s` : '—';
+    const reqEl = document.createElement('span'); reqEl.className = 'speed-model-row-req'; reqEl.textContent = t('tpsModelReqs', { n: m.requests });
+    right.append(tpsEl, reqEl);
+    btn.append(left, right);
+    btn.addEventListener('click', () => {
+      if ((selectedModelKey || view.activeItem?.key) === m.key) return;
+      selectedModelKey = m.active ? null : m.key;
+      tpsChartHoverIdx = null;
+      renderSpeedModels(snapshot?.speed);
+      renderLiveTpsReadouts();
+      renderTpsChart();
+      updateLiveTiming();
+    });
+    return btn;
+  }));
+}
+
 function liveWorkingMetrics(speed, now = Date.now()) {
-  const baseTokens = typeof speed?.counts?.output === 'number' ? speed.counts.output : 0;
+  const baseTokens = typeof speed?.activeModelOutputTokens === 'number' && Number.isFinite(speed.activeModelOutputTokens)
+    ? speed.activeModelOutputTokens
+    : (typeof speed?.counts?.output === 'number' ? speed.counts.output : 0);
   const lt = speed?.liveTiming, ls = speed?.liveStream;
   const running = Boolean(lt?.isRunning);
   const liveBytes = running && typeof ls?.bytes === 'number' && Number.isFinite(ls.bytes) && ls.bytes > 0 ? ls.bytes : 0;
   const estLiveTokens = liveBytes > 0 ? Math.round(liveBytes / 3.7) : 0;
-  const hasBaseWorking = typeof speed?.workingSeconds === 'number' && Number.isFinite(speed.workingSeconds) && speed.workingSeconds > 0;
-  const baseSec = hasBaseWorking ? speed.workingSeconds : 0;
+  const hasModelBase = typeof speed?.activeModelWorkingSeconds === 'number' && Number.isFinite(speed.activeModelWorkingSeconds);
+  const hasBaseWorking = hasModelBase ? speed.activeModelWorkingSeconds > 0 : (typeof speed?.workingSeconds === 'number' && Number.isFinite(speed.workingSeconds) && speed.workingSeconds > 0);
+  const baseSec = hasModelBase ? speed.activeModelWorkingSeconds : (hasBaseWorking ? speed.workingSeconds : 0);
   let sinceMs = lt?.liveWorkingSince ? Date.parse(lt.liveWorkingSince) - serverOffset : NaN;
   if (!Number.isFinite(sinceMs) && ttftState.phase === 'waiting' && ttftState.waitStartMs > 0) sinceMs = ttftState.waitStartMs;
   if (!Number.isFinite(sinceMs) && running) {
@@ -282,9 +370,12 @@ function renderLiveTpsReadouts(now = Date.now()) {
   const sessionVal = liveSession ?? latest;
   const activeCycle = lw?.cycleTps !== null && lw?.cycleTps !== undefined ? lw.cycleTps : null;
   if ($('strip-tps')) $('strip-tps').textContent = rate(sessionVal);
-  const lastVal = activeCycle !== null ? activeCycle : latest;
-  const lastTpsStr = typeof lastVal === 'number' ? rate(lastVal) : speed?.latestRateStatus === 'unreliable' ? t('timingUnreliable') : speed?.latestRateStatus === 'legacy' ? t('ratePending') : rate(lastVal);
-  const avgTpsStr = speed?.latestRateStatus === 'legacy' && liveSession === null ? t('ratePending') : rate(liveSession);
+  const view = resolveSpeedModelView(speed);
+  const cardAvg = view.isViewingActive ? liveSession : effectiveAvgTps(view.item);
+  const cardLatest = view.isViewingActive ? (activeCycle !== null ? activeCycle : latest) : effectiveLatestTps(view.item);
+  const cardRateStatus = view.item?.latestRateStatus ?? speed?.latestRateStatus;
+  const lastTpsStr = typeof cardLatest === 'number' ? rate(cardLatest) : cardRateStatus === 'unreliable' ? t('timingUnreliable') : cardRateStatus === 'legacy' ? t('ratePending') : rate(cardLatest);
+  const avgTpsStr = cardRateStatus === 'legacy' && cardAvg === null ? t('ratePending') : rate(cardAvg);
   if ($('tps-last-avg')) $('tps-last-avg').textContent = `${lastTpsStr} / ${avgTpsStr}`;
 }
 
@@ -512,8 +603,9 @@ function updateLiveTiming() {
   };
   const m = calc(speed?.modelSeconds, running ? lt?.activeModelStartedAt : null);
   const tl = calc(speed?.toolSeconds, running ? lt?.activeToolStartedAt : null);
-  const waitingTtft = ttftState.phase === 'waiting';
-  const holdingTtft = ttftState.phase === 'hold' && now < ttftState.holdUntilMs && typeof ttftState.holdValue === 'number' && Number.isFinite(ttftState.holdValue);
+  const view = resolveSpeedModelView(speed);
+  const waitingTtft = view.isViewingActive && ttftState.phase === 'waiting';
+  const holdingTtft = view.isViewingActive && ttftState.phase === 'hold' && now < ttftState.holdUntilMs && typeof ttftState.holdValue === 'number' && Number.isFinite(ttftState.holdValue);
   const liveWaitSec = waitingTtft ? Math.max(0, (now - ttftState.waitStartMs) / 1000) : null;
   const ttftCell = $('ttft-cell'), ttftLbl = $('ttft-label');
   const ttftKey = (waitingTtft || holdingTtft) ? 'firstToken' : 'ttft';
@@ -523,7 +615,8 @@ function updateLiveTiming() {
   }
   ttftCell?.classList.toggle('ttft-waiting', waitingTtft);
   ttftCell?.classList.toggle('ttft-landed', holdingTtft);
-  if ($('ttft')) $('ttft').textContent = language.elapsed(waitingTtft ? liveWaitSec : holdingTtft ? ttftState.holdValue : speed?.ttftSeconds);
+  const cardTtftSec = view.item ? view.item.ttftSeconds : speed?.ttftSeconds;
+  if ($('ttft')) $('ttft').textContent = language.elapsed(waitingTtft ? liveWaitSec : holdingTtft ? ttftState.holdValue : cardTtftSec);
   $('model-time').textContent = language.elapsed(m.total);
   $('tool-time').textContent = language.elapsed(tl.total);
   $('model-time-cell')?.classList.toggle('live-active', m.active);
@@ -542,14 +635,16 @@ function seedTpsSeries(speed) {
     return;
   }
   const cid = speed.conversationId || '';
+  const actKey = speed.activeModelKey || null;
   const histSrc = speed.workingHistory?.length ? speed.workingHistory : (speed.tpsHistory || []);
   const allowZero = Boolean(speed.workingHistory?.length);
   const hist = histSrc.map(p => p?.tps).filter(n => typeof n === 'number' && Number.isFinite(n) && (allowZero ? n >= 0 : n > 0));
   const histSig = hist.join(',');
   const init = effectiveLatestTps(speed) ?? effectiveAvgTps(speed);
-  if (tpsSeriesConvo !== cid) {
+  if (tpsSeriesConvo !== cid || streamState.activeModelKey !== actKey) {
+    if (tpsSeriesConvo !== cid) { selectedModelKey = null; lastRenderedModelKey = null; }
     tpsSeriesConvo = cid;
-    streamState = { stepIdx: -1, samples: [], startedAtMs: 0, lastBytes: 0, lastByteAt: 0, lastPlotAt: 0, liveTps: null, liveDecodeTps: null, lastCompletedReqs: typeof speed.requests === 'number' ? speed.requests : 0, lastHistSig: histSig };
+    streamState = { activeModelKey: actKey, stepIdx: -1, samples: [], startedAtMs: 0, lastBytes: 0, lastByteAt: 0, lastPlotAt: 0, liveTps: null, liveDecodeTps: null, lastCompletedReqs: typeof speed.requests === 'number' ? speed.requests : 0, lastHistSig: histSig };
     if (hist.length) tpsSeries = hist.slice(-24);
     else tpsSeries = init !== null ? [init] : [];
   } else if (hist.length && histSig !== streamState.lastHistSig && !isModelGenerating(speed)) {
@@ -662,9 +757,10 @@ function renderTpsChart() {
   const svgEl = $('tps-chart-svg'), emptyEl = $('tps-chart-empty'), hoverEl = $('tps-chart-hover');
   if (!svgEl || !emptyEl) return;
   const speed = snapshot?.speed;
-  const avg = effectiveAvgTps(speed);
-  const pts = tpsSeries;
-  const holdActive = ttftState.phase === 'hold' && Date.now() < ttftState.holdUntilMs && typeof ttftState.holdValue === 'number' && Number.isFinite(ttftState.holdValue);
+  const view = resolveSpeedModelView(speed);
+  const avg = view.isViewingActive ? effectiveAvgTps(speed) : effectiveAvgTps(view.item);
+  const pts = displayedTpsPoints(speed);
+  const holdActive = view.isViewingActive && ttftState.phase === 'hold' && Date.now() < ttftState.holdUntilMs && typeof ttftState.holdValue === 'number' && Number.isFinite(ttftState.holdValue);
   const holdBadge = holdActive ? t('ttftLiveBadge', { value: language.elapsed(ttftState.holdValue) }) : '';
   if (!pts.length) {
     emptyEl.hidden = false;
@@ -790,6 +886,7 @@ function render() {
   $('session-steps').textContent = speed ? t('rounds',{rounds:speed.rounds,steps:speed.steps}) : '';
   $('strip-model').textContent = speed?.model || t('waitingRequest');
   $('strip-model').title=$('strip-model').textContent;
+  renderSpeedModels(speed);
   renderLiveTpsReadouts();
   $('token-detail').textContent = speed ? `${count(speed.counts.responseOutput)} / ${count(speed.counts.thinkingOutput)}` : '—';
   renderTpsChart();
@@ -804,7 +901,6 @@ function render() {
   $('context-tab').title=context?t('contextTokens',{used:count(context.usedTokens),max:context.maxTokens===null?'—':count(context.maxTokens)}):t('contextUnknown');
   $('context-summary').textContent=hasCapacity?t('contextUsed',{used:Math.round(context.usedFraction*100),remaining:Math.round(context.remainingFraction*100)}):t('contextUnknown');
   $('context-tokens').textContent=context?t('contextTokens',{used:compact(context.usedTokens),max:context.maxTokens===null?'—':compact(context.maxTokens)}):'—';
-  $('context-model').textContent=context?.model||'—';
   const restored=context&&(speed.contextRestored===true||speed.restoredFromHistory&&speed.contextRestored!==false);
   $('context-note').textContent=[context?t('contextBasis'):t('contextUnavailable'),restored?t('contextSaved',{time:speed.savedAt?language.resetDate(speed.savedAt):'—'}):'',hasCapacity&&context.usedFraction>1?t('contextExceeded'):''].filter(Boolean).join(' ');
   renderContextBreakdown(context);

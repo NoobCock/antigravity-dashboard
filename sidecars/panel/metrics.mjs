@@ -378,10 +378,13 @@ export function trajectoryMetrics(response) {
     const outputTps = totalOut !== null && totalOut > 0 && fullGenSeconds !== null && fullGenSeconds >= 0.25 && fullGenSeconds < 7200
       ? totalOut / fullGenSeconds
       : null;
+    const rawDisplay = String(chat.modelDisplayName || chat.responseModel || chat.model || usage.model || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120);
+    const rawModelId = String(chat.responseModel || usage.model || chat.model || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120);
+    const modelKey = `${rawDisplay}|${rawModelId}`;
     const sample = { responseTokens, thinkingTokens: thinking, totalOut, fullGenSeconds, outputTps, duration, ttft, reasons, toolOnly,
       createdAtMs: tsMs(chat.chatStartMetadata?.createdAt),
       tps: responseTokens !== null && duration > 0 ? responseTokens / duration : null,
-      model: chat.modelDisplayName || chat.responseModel || String(chat.model || usage.model || ''), basis,
+      model: rawDisplay, modelId: rawModelId || null, modelKey, basis,
       profile: JSON.stringify([usage.apiProvider || '',chat.responseModel || usage.model || chat.model || chat.modelDisplayName || '',basis]) };
     samples.push(sample);
     ids.set(id,{signature,sample});
@@ -962,6 +965,133 @@ export function trajectoryMetrics(response) {
   const avgTtftSeconds = recentTtfts.length ? recentTtfts.reduce((sum, v) => sum + v, 0) / recentTtfts.length : null;
   const lastGen = [...generators].reverse().find(g => g.chatModel) || null;
   const lastChat = lastGen?.chatModel;
+  const activeModel = latest?.model || String(lastChat?.modelDisplayName || lastChat?.responseModel || lastChat?.model || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120) || null;
+  const activeModelId = latest?.modelId || String(lastChat?.responseModel || lastChat?.usage?.model || lastChat?.model || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120) || null;
+  const activeModelKey = latest?.modelKey || (activeModel || activeModelId ? `${activeModel || ''}|${activeModelId || ''}` : null);
+
+  // Per-model / thinking-effort TPS buckets: switching model or effort recalculates
+  // independently, while switching back to an earlier model merges cumulatively.
+  const modelBuckets = new Map();
+  for (const [si, s] of samples.entries()) {
+    let b = modelBuckets.get(s.modelKey);
+    if (!b) {
+      b = { key: s.modelKey, model: s.model || s.modelId || 'Unknown', modelId: s.modelId || null, samples: [], cycles: [], lastOrder: si };
+      modelBuckets.set(s.modelKey, b);
+    }
+    b.samples.push(s);
+    b.lastOrder = si;
+  }
+  let cycleModelFallback = samples[0]?.modelKey || null;
+  for (const cyc of cycles) {
+    const cycSamples = [...cyc.samples];
+    const mk = cycSamples.length ? cycSamples.at(-1).modelKey : cycleModelFallback;
+    if (mk && modelBuckets.has(mk)) {
+      modelBuckets.get(mk).cycles.push(cyc);
+      cycleModelFallback = mk;
+    }
+  }
+  const singleModelSession = modelBuckets.size <= 1;
+  const bucketOrder = new Map([...modelBuckets.values()].map(b => [b.key, b.lastOrder]));
+  const modelTps = [...modelBuckets.values()].map(b => {
+    const isAct = b.key === activeModelKey;
+    if (singleModelSession) {
+      return {
+        key: b.key,
+        model: b.model,
+        modelId: b.modelId,
+        active: isAct,
+        requests: b.samples.length,
+        measuredRequests: accepted.length,
+        outputTokens: counts.output,
+        workingSeconds: Math.round(workingSeconds * 100) / 100,
+        workingTps,
+        latestWorkingTps,
+        workingHistory,
+        tps: streamingSeconds > 0 ? sampledTokens / streamingSeconds : null,
+        latestTps: latest?.status === 'ok' ? latest.tps : null,
+        outputTps,
+        latestOutputTps,
+        tpsHistory,
+        ttftSeconds: avgTtftSeconds,
+        latestTtftSeconds: latestPendingTtft ?? latest?.ttft ?? null,
+        latestRateStatus: latest?.status ?? 'missing',
+      };
+    }
+    const mAcc = b.samples.filter(s => s.status === 'ok');
+    const mOut = b.samples.filter(s => typeof s.outputTps === 'number' && Number.isFinite(s.outputTps) && s.outputTps > 0 && s.outputTps < 2000 && !s.reasons.length);
+    const mLatest = b.samples.at(-1) || null;
+    const mOutTok = b.samples.reduce((sum, s) => sum + (s.totalOut ?? 0), 0);
+    const mIntervals = mergeIntervals(b.cycles.flatMap(c => c.intervals));
+    const mWorkSec = intervalsMs(mIntervals) / 1000;
+    const mHasError = b.cycles.some(c => c.hasError);
+    const mWorkCycles = [];
+    for (const cyc of b.cycles) {
+      const cs = [...cyc.samples];
+      const unrel = cs.length > 0 && cs.every(x => x.status === 'unreliable');
+      const tok = unrel ? 0 : cs.reduce((sum, x) => sum + (x.totalOut ?? x.responseTokens ?? 0), 0);
+      let sec = intervalsMs(mergeIntervals(cyc.intervals)) / 1000;
+      if (sec <= 0 && cs.length) sec = cs.reduce((sum, x) => sum + (x.ttft ?? 0) + (x.fullGenSeconds ?? x.duration ?? 0), 0);
+      if (!unrel && tok > 0 && sec >= 0.25 && sec < 7200) {
+        mWorkCycles.push({ tps: Math.round((tok / sec) * 100) / 100, duration: Math.round(sec * 100) / 100, tokens: tok });
+      } else if (!unrel && tok === 0 && cyc.hasError && sec >= 5 && sec < 7200) {
+        mWorkCycles.push({ tps: 0, duration: Math.round(sec * 100) / 100, tokens: 0 });
+      }
+    }
+    const mAllUnrel = mAcc.length === 0 && b.samples.some(s => s.status === 'unreliable') && !mHasError;
+    const mWorkTps = mAllUnrel
+      ? null
+      : (mWorkSec > 0 && mOutTok > 0
+        ? mOutTok / mWorkSec
+        : (mWorkSec >= 5 && mHasError && mOutTok === 0 ? 0 : null));
+    const mLatestWorkTps = mLatest?.status === 'unreliable' ? null : (mWorkCycles.length ? mWorkCycles.at(-1).tps : null);
+    const mStreamSec = mAcc.reduce((sum, s) => sum + s.duration, 0);
+    const mStreamTok = mAcc.reduce((sum, s) => sum + s.responseTokens, 0);
+    const mGenSec = mOut.reduce((sum, s) => sum + s.fullGenSeconds, 0);
+    const mGenTok = mOut.reduce((sum, s) => sum + s.totalOut, 0);
+    const mOutTps = mGenSec > 0 ? mGenTok / mGenSec : null;
+    const mTpsHist = (mOut.length ? mOut : mAcc).slice(-30).map(s => ({
+      tps: Math.round((s.outputTps ?? s.tps) * 100) / 100,
+      duration: Math.round((s.fullGenSeconds ?? s.duration) * 100) / 100,
+    }));
+    const mTtfts = b.samples.map(s => s.ttft).filter(v => v !== null);
+    if (isAct && latestPendingTtft !== null) mTtfts.push(latestPendingTtft);
+    const mRecentTtfts = mTtfts.slice(-30);
+    const mAvgTtft = mRecentTtfts.length ? mRecentTtfts.reduce((sum, v) => sum + v, 0) / mRecentTtfts.length : null;
+    return {
+      key: b.key,
+      model: b.model,
+      modelId: b.modelId,
+      active: isAct,
+      requests: b.samples.length,
+      measuredRequests: mAcc.length,
+      outputTokens: mOutTok,
+      workingSeconds: Math.round(mWorkSec * 100) / 100,
+      workingTps: mWorkTps,
+      latestWorkingTps: mLatestWorkTps,
+      workingHistory: mWorkCycles.slice(-30),
+      tps: mStreamSec > 0 ? mStreamTok / mStreamSec : null,
+      latestTps: mLatest?.status === 'ok' ? mLatest.tps : null,
+      outputTps: mOutTps,
+      latestOutputTps: mOut.at(-1)?.outputTps ?? null,
+      tpsHistory: mTpsHist,
+      ttftSeconds: mAvgTtft,
+      latestTtftSeconds: (isAct && latestPendingTtft !== null) ? latestPendingTtft : (mLatest?.ttft ?? null),
+      latestRateStatus: mLatest?.status ?? 'missing',
+    };
+  }).sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || (bucketOrder.get(b.key) ?? 0) - (bucketOrder.get(a.key) ?? 0));
+  const activeEntry = modelTps.find(m => m.active) || modelTps[0] || null;
+  const topTps = activeEntry ? activeEntry.tps : (streamingSeconds > 0 ? sampledTokens / streamingSeconds : null);
+  const topLatestTps = activeEntry ? activeEntry.latestTps : (latest?.status === 'ok' ? latest.tps : null);
+  const topOutputTps = activeEntry ? activeEntry.outputTps : outputTps;
+  const topLatestOutputTps = activeEntry ? activeEntry.latestOutputTps : latestOutputTps;
+  const topWorkingTps = activeEntry ? activeEntry.workingTps : workingTps;
+  const topLatestWorkingTps = activeEntry ? activeEntry.latestWorkingTps : latestWorkingTps;
+  const topWorkingHistory = activeEntry ? activeEntry.workingHistory : workingHistory;
+  const topTpsHistory = activeEntry ? activeEntry.tpsHistory : tpsHistory;
+  const topTtftSeconds = activeEntry ? activeEntry.ttftSeconds : avgTtftSeconds;
+  const topLatestTtftSeconds = activeEntry ? activeEntry.latestTtftSeconds : (latestPendingTtft ?? latest?.ttft ?? null);
+  const activeModelWorkingSeconds = activeEntry ? activeEntry.workingSeconds : workingSeconds;
+  const activeModelOutputTokens = activeEntry ? activeEntry.outputTokens : counts.output;
 
   // Build recent turn step/error timeline (privacy-safe enums + tool names only) & previous-turn failure banner.
   let previousFailure = null;
@@ -1163,20 +1293,22 @@ export function trajectoryMetrics(response) {
     steps: Number(response.numTotalSteps ?? steps.length), rounds: steps.filter(s => /USER_INPUT/.test(String(s.type))).length,
     requests: ids.size, measuredRequests: accepted.length, missingTiming, excludedTiming, rateWarnings, timingReasons, rateVersion: RATE_VERSION, counts,
     cache:{...cache,totalTokens:cache.inputTokens+cache.outputTokens,hitRate:cache.inputTokens>0?cache.cachedTokens/cache.inputTokens:null,complete:cache.missingRequests===0},
-    tps: streamingSeconds > 0 ? sampledTokens / streamingSeconds : null, latestTps: latest?.status === 'ok' ? latest.tps : null,
-    outputTps, latestOutputTps,
-    workingTps, latestWorkingTps, workingSeconds, workingHistory, workBreakdown,
-    latestRateStatus: latest?.status ?? 'missing',
+    tps: topTps, latestTps: topLatestTps,
+    outputTps: topOutputTps, latestOutputTps: topLatestOutputTps,
+    workingTps: topWorkingTps, latestWorkingTps: topLatestWorkingTps,
+    workingSeconds, workingHistory: topWorkingHistory, workBreakdown,
+    activeModelKey, activeModelWorkingSeconds, activeModelOutputTokens, modelTps,
+    latestRateStatus: activeEntry?.latestRateStatus ?? latest?.status ?? 'missing',
     rateBasis: basisSamples.length && basisSamples.every(s => s.basis === 'response') ? 'response' : 'all-output',
-    streamingSeconds, modelSeconds, toolSeconds, ttftSeconds: avgTtftSeconds,
-    latestTtftSeconds: latestPendingTtft ?? latest?.ttft ?? null,
+    streamingSeconds, modelSeconds, toolSeconds, ttftSeconds: topTtftSeconds,
+    latestTtftSeconds: topLatestTtftSeconds,
     liveTiming: { isRunning, activeModelStartedAt, activeToolStartedAt, waitingFirstToken, firstTokenWaitStartedAt, waitingRequestKey, liveWorkingSince, lastSettledEndAt },
     liveActivity,
     recentTrace,
     previousFailure,
     liveStream,
-    tpsHistory,
-    latestShortSample: latest?.status === 'ok' && latest.duration < 1, model: latest?.model || null,
+    tpsHistory: topTpsHistory,
+    latestShortSample: latest?.status === 'ok' && latest.duration < 1, model: activeModel, modelId: activeModelId,
     context: latestContext(steps, generators, lastGen, lastChat),
     complete: Number(response.numTotalGeneratorMetadata ?? generators.length) === generators.length,
   };

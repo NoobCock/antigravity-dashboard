@@ -220,7 +220,8 @@ module.exports = function installAgPulseInlineWidget() {
   let node=null,root=null,data=null,pending=false,cardName=null,hoverTimer=null,openTimer=null,warmUntil=0,lastConversation=null,lastFetch=0,lastExpiredRefresh=0,resizeObserver=null,groupMenu=null,themeController=null,changingCards=false;
   let miniName=null,cardPinned=false;
   let tpsSeries=[],tpsSeriesConvo=null,tpsChartHoverIdx=null,sampleTimerId=null;
-  let streamState={convo:null,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,liveDecodeTps:null,lastCompletedReqs:-1,lastHistSig:''};
+  let selectedModelKey=null,lastRenderedModelKey=null;
+  let streamState={convo:null,activeModelKey:null,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,liveDecodeTps:null,lastCompletedReqs:-1,lastHistSig:''};
   let ttftState=blankTtft(null);
   let workPanelAnim=null,tracePanelAnim=null,workHoverPhase='',odoLastText='';
   let composerBusy=false;
@@ -260,7 +261,7 @@ module.exports = function installAgPulseInlineWidget() {
     ttftState=id&&ttftStates.has(id)?{...ttftStates.get(id)}:blankTtft(id);
     if(ttftState.phase==='hold'&&Date.now()>=ttftState.holdUntilMs){ttftState.phase='idle';ttftState.holdValue=null;ttftState.holdUntilMs=0;}
     clearTimeout(switchTimer);switchTimer=null;
-    tpsSeries=[];tpsSeriesConvo=null;tpsChartHoverIdx=null;
+    tpsSeries=[];tpsSeriesConvo=null;tpsChartHoverIdx=null;selectedModelKey=null;lastRenderedModelKey=null;
     odoLastText='';workHoverPhase='';cancelWorkAnims();
     stopDensityMotion();densityFrame=null;densityProbe=null;
     manualRequest=null;refreshBusy(false);
@@ -768,6 +769,7 @@ module.exports = function installAgPulseInlineWidget() {
     if(!keepWarm)warmUntil=0;
     stopCardAnim();
     const prevName=cardName;
+    if(prevName==='speed')selectedModelKey=null;
     cardPinned=false;
     if(immediate)clearExitStage();
     hideMini({immediate});
@@ -1256,6 +1258,7 @@ module.exports = function installAgPulseInlineWidget() {
           <span class="speed-head-left">${svg('speed')}<span data-i18n="session">Session</span><strong class="speed-hero" id="speed-hero-tps">—</strong><span class="speed-unit">tok/s</span></span>
           <div class="sample-pills" role="group" data-i18n-aria="tpsSampleRate" aria-label="Sample">${SAMPLE_OPTIONS.map(ms=>`<button type="button" class="sample-pill" data-sample-ms="${ms}" aria-pressed="${ms===sampleIntervalMs}">${ms<1000?`${ms/1000}s`:`${ms/1000}s`}</button>`).join('')}</div>
         </div>
+        <div class="speed-model-bar" id="speed-model-bar" hidden><span class="speed-model-name" id="speed-model-name"></span><code class="speed-model-id" id="speed-model-id"></code></div>
         <div class="tps-chart-box" id="tps-chart-box">
           <div class="tps-chart-meta"><span id="tps-chart-peak">—</span><span id="tps-chart-hover" class="tps-hover-readout"></span><span id="tps-chart-avg-label">—</span></div>
           <svg class="tps-chart-svg" id="tps-chart-svg" viewBox="0 0 288 86" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -1267,6 +1270,7 @@ module.exports = function installAgPulseInlineWidget() {
           <div class="metric-cell" id="ttft-cell"><span class="cell-label"><span id="ttft-label" data-i18n="ttft">${t('ttft')}</span></span><strong id="ttft">—</strong></div>
           <div class="metric-cell"><span class="cell-label" data-i18n="tpsLastSession">${t('tpsLastSession')}</span><strong id="tps-last-avg">—</strong></div>
         </div>
+        <div class="speed-models" id="speed-models" hidden><div class="speed-models-head"><span data-i18n="tpsModels">${t('tpsModels')}</span><span class="tag" id="speed-models-count"></span></div><div class="speed-models-list" id="speed-models-list" role="listbox"></div></div>
         <div class="work-section" id="work-section" data-stage="">
           <div class="work-panel" id="work-panel" data-open="${workExpanded}" aria-hidden="${!workExpanded}">
             <div class="work-panel-inner" id="work-panel-inner">
@@ -1320,7 +1324,7 @@ module.exports = function installAgPulseInlineWidget() {
       </div>
     </section><section class="card context-card" id="context-card" role="region" data-i18n-aria="context" hidden>
       <div class="card-body" id="context-card-body">
-        <div class="heading"><span>${svg('context')}<span data-i18n="context">Context window</span></span><span class="tag" id="context-model">—</span></div>
+        <div class="heading"><span>${svg('context')}<span data-i18n="context">Context window</span></span></div>
         <div class="ctx-top"><strong id="context-summary">—</strong><span id="context-tokens">—</span></div>
         <div class="seg-track" role="progressbar" data-i18n-aria="context" id="context-track"><i id="context-fill"></i></div>
         <div class="ctx-breakdown" id="context-breakdown" hidden></div>
@@ -1398,6 +1402,24 @@ module.exports = function installAgPulseInlineWidget() {
       .metric-cell.ttft-waiting strong{color:var(--pulse-emphasis)}
       .metric-cell.ttft-landed{border-color:color-mix(in srgb,var(--pulse-accent) 38%,var(--pulse-separator));background:color-mix(in srgb,var(--pulse-accent) 6%,var(--pulse-control))}
       .metric-cell.ttft-landed strong{color:var(--pulse-emphasis)}
+      .speed-model-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-2px 0 8px;min-height:18px}.speed-model-bar[hidden]{display:none}
+      .speed-model-name{font-size:11px;font-weight:500;color:var(--pulse-label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+      .speed-model-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;color:var(--pulse-muted);padding:1px 6px;border-radius:4px;background:var(--pulse-control);border:1px solid var(--pulse-separator);white-space:nowrap;flex:none;max-width:176px;overflow:hidden;text-overflow:ellipsis}
+      .speed-model-id:empty{display:none}
+      .speed-models{margin-top:8px;padding-top:7px;border-top:1px solid var(--pulse-separator)}.speed-models[hidden]{display:none}
+      .speed-models-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;font-size:10px;color:var(--pulse-muted);font-weight:500}
+      .speed-models-list{display:flex;flex-direction:column;gap:3px;max-height:126px;overflow-y:auto;scrollbar-width:thin}
+      .speed-model-row{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:5px 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--pulse-foreground);text-align:left;transition:background-color 140ms ease,border-color 140ms ease}
+      .speed-model-row:hover{background:var(--pulse-hover)}
+      .speed-model-row[aria-selected="true"]{background:var(--pulse-selected);border-color:color-mix(in srgb,var(--pulse-accent) 34%,var(--pulse-separator))}
+      .speed-model-row-l{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+      .speed-model-row-title{display:flex;align-items:center;gap:5px;min-width:0;font-size:10.5px;line-height:14px;font-weight:500;color:var(--pulse-foreground)}
+      .speed-model-row-title>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .speed-model-now{flex:none;font-size:9px;line-height:12px;padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--pulse-accent) 16%,transparent);color:var(--pulse-accent);font-weight:600}
+      .speed-model-row-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:9.5px;line-height:13px;color:var(--pulse-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .speed-model-row-r{display:flex;flex-direction:column;align-items:flex-end;gap:1px;flex:none;font-variant-numeric:tabular-nums}
+      .speed-model-row-tps{font-size:11px;line-height:14px;font-weight:600;color:var(--pulse-foreground);white-space:nowrap}
+      .speed-model-row-req{font-size:9.5px;line-height:13px;color:var(--pulse-muted);white-space:nowrap}
       .work-section{margin-top:8px;padding-top:7px;border-top:1px solid var(--pulse-separator)}
       .work-toggle{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:space-between;gap:8px;width:calc(100% + 8px);margin:0 -4px;padding:4px 6px;border:0;border-radius:6px;background:transparent;color:var(--pulse-label);font:inherit;font-size:10px;text-align:left;cursor:pointer;transition:color 140ms ease}
       .work-toggle::before{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--pulse-hover);opacity:0;transform:scale(.97);transition:transform 180ms cubic-bezier(.22,1,.36,1),opacity 140ms ease;z-index:-1;pointer-events:none}
@@ -1606,11 +1628,12 @@ module.exports = function installAgPulseInlineWidget() {
     const chartSvg=$('tps-chart-svg');
     if(chartSvg){
       chartSvg.addEventListener('pointermove',event=>{
-        if(!tpsSeries.length)return;
+        const pts=displayedTpsPoints(data?.speed);
+        if(!pts.length)return;
         const rect=chartSvg.getBoundingClientRect();
         if(rect.width<=0)return;
         const ratio=Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width));
-        const idx=tpsSeries.length===1?0:Math.round(ratio*(tpsSeries.length-1));
+        const idx=pts.length===1?0:Math.round(ratio*(pts.length-1));
         if(idx!==tpsChartHoverIdx){tpsChartHoverIdx=idx;renderTpsChart();}
       });
       chartSvg.addEventListener('pointerleave',()=>{
@@ -1944,16 +1967,20 @@ module.exports = function installAgPulseInlineWidget() {
     }
     const m=liveSecondsValue(speed?.modelSeconds,running?lt?.activeModelStartedAt:null);
     const tl=liveSecondsValue(speed?.toolSeconds,running?lt?.activeToolStartedAt:null);
+    const view=resolveSpeedModelView(speed);
     const waitingTtft=ttftState.phase==='waiting';
     const holdingTtft=ttftState.phase==='hold'&&now<ttftState.holdUntilMs&&typeof ttftState.holdValue==='number'&&Number.isFinite(ttftState.holdValue);
     const liveWaitSec=waitingTtft?Math.max(0,(now-ttftState.waitStartMs)/1000):null;
+    const cardWaitingTtft=view.isViewingActive&&waitingTtft;
+    const cardHoldingTtft=view.isViewingActive&&holdingTtft;
+    const cardTtftSec=view.item?view.item.ttftSeconds:speed?.ttftSeconds;
     const ttftCell=$('ttft-cell'),ttftLbl=$('ttft-label');
-    const ttftKey=(waitingTtft||holdingTtft)?'firstToken':'ttft';
+    const ttftKey=(cardWaitingTtft||cardHoldingTtft)?'firstToken':'ttft';
     if(ttftLbl&&ttftLbl.dataset.i18n!==ttftKey)ttftLbl.dataset.i18n=ttftKey;
     text('ttft-label',t(ttftKey));
-    ttftCell?.classList.toggle('ttft-waiting',waitingTtft);
-    ttftCell?.classList.toggle('ttft-landed',holdingTtft);
-    text('ttft',waitingTtft?seconds(liveWaitSec):holdingTtft?seconds(ttftState.holdValue):seconds(speed?.ttftSeconds));
+    ttftCell?.classList.toggle('ttft-waiting',cardWaitingTtft);
+    ttftCell?.classList.toggle('ttft-landed',cardHoldingTtft);
+    text('ttft',cardWaitingTtft?seconds(liveWaitSec):cardHoldingTtft?seconds(ttftState.holdValue):seconds(cardTtftSec));
     text('model-time',seconds(m.total));
     text('tool-time',seconds(tl.total));
     $('model-time-cell')?.classList.toggle('live-active',m.active);
@@ -1986,14 +2013,122 @@ module.exports = function installAgPulseInlineWidget() {
     const lt=speed?.liveTiming;
     return Boolean(lt?.isRunning&&(speed?.liveStream||(lt?.activeModelStartedAt&&!lt?.activeToolStartedAt)));
   }
+  function resolveSpeedModelView(speed){
+    const list=Array.isArray(speed?.modelTps)?speed.modelTps:[];
+    const activeItem=list.find(m=>m.active)||list[0]||null;
+    const selectedItem=(selectedModelKey&&list.find(m=>m.key===selectedModelKey))||activeItem;
+    if(selectedModelKey&&(!selectedItem||selectedItem.key!==selectedModelKey))selectedModelKey=null;
+    const isViewingActive=!selectedItem||!activeItem||selectedItem.key===activeItem.key;
+    return {list,activeItem,item:selectedItem,isViewingActive};
+  }
+  function displayedTpsPoints(speed){
+    const view=resolveSpeedModelView(speed);
+    if(view.isViewingActive||!view.item)return tpsSeries;
+    const src=view.item.workingHistory?.length?view.item.workingHistory:(view.item.tpsHistory||[]);
+    const allowZero=Boolean(view.item.workingHistory?.length);
+    const hist=src.map(p=>p?.tps).filter(n=>typeof n==='number'&&Number.isFinite(n)&&(allowZero?n>=0:n>0));
+    if(hist.length)return hist.slice(-24);
+    const fallback=effectiveLatestTps(view.item)??effectiveAvgTps(view.item);
+    return fallback!==null?[fallback]:[];
+  }
+  function animateSpeedModelSwap(){
+    if(!root||cardName!=='speed'||densityMedia.matches)return;
+    for(const id of ['speed-hero-tps','model-time','tool-time','ttft','tps-last-avg']){
+      const el=$(id);
+      if(!el?.animate)continue;
+      el.animate([
+        {opacity:0.25,transform:'translateY(4px)'},
+        {opacity:1,transform:'translateY(0px)'},
+      ],{duration:190,easing:MOTION_EASE});
+    }
+  }
+  function renderSpeedModels(speed){
+    const bar=$('speed-model-bar'),nameEl=$('speed-model-name'),idEl=$('speed-model-id');
+    const wrap=$('speed-models'),listEl=$('speed-models-list'),cntEl=$('speed-models-count');
+    const view=resolveSpeedModelView(speed);
+    const dispName=view.item?.model||speed?.model||'';
+    const dispId=view.item?.modelId||speed?.modelId||'';
+    if(bar&&nameEl&&idEl){
+      const hasAny=Boolean(dispName||dispId);
+      hidden(bar,!hasAny);
+      if(hasAny){
+        const leftTxt=dispName||dispId;
+        const rightTxt=dispId||'';
+        if(nameEl.textContent!==leftTxt)nameEl.textContent=leftTxt;
+        nameEl.title=leftTxt;
+        if(idEl.textContent!==rightTxt)idEl.textContent=rightTxt;
+        idEl.title=rightTxt;
+      }
+    }
+    const nextModelKey=view.item?.key||(dispName||dispId?`${dispName}|${dispId}`:null);
+    if(lastRenderedModelKey&&nextModelKey&&lastRenderedModelKey!==nextModelKey){
+      animateSpeedModelSwap();
+    }
+    lastRenderedModelKey=nextModelKey;
+    if(!wrap||!listEl)return;
+    if(view.list.length<2){
+      hidden(wrap,true);
+      if(listEl.dataset.sig){delete listEl.dataset.sig;listEl.replaceChildren();}
+      return;
+    }
+    hidden(wrap,false);
+    if(cntEl)text('speed-models-count',String(view.list.length));
+    const selKey=view.item?.key||'';
+    const sig=view.list.map(m=>`${m.key}:${m.active?1:0}:${m.requests}:${rate(effectiveAvgTps(m))}:${m.key===selKey?1:0}`).join('|')+'|'+language.language;
+    if(listEl.dataset.sig===sig&&listEl.childElementCount===view.list.length)return;
+    listEl.dataset.sig=sig;
+    listEl.replaceChildren(...view.list.map(m=>{
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.className='speed-model-row';
+      btn.setAttribute('role','option');
+      const isSel=m.key===selKey;
+      btn.setAttribute('aria-selected',String(isSel));
+      btn.dataset.modelKey=m.key;
+      const left=document.createElement('span');left.className='speed-model-row-l';
+      const title=document.createElement('span');title.className='speed-model-row-title';
+      const nm=document.createElement('span');nm.textContent=m.model||m.modelId||'—';nm.title=nm.textContent;
+      title.append(nm);
+      if(m.active){
+        const tag=document.createElement('span');tag.className='speed-model-now';tag.textContent=t('tpsCurrent');
+        title.append(tag);
+      }
+      left.append(title);
+      if(m.modelId&&m.modelId!==m.model){
+        const mid=document.createElement('code');mid.className='speed-model-row-id';mid.textContent=m.modelId;mid.title=m.modelId;
+        left.append(mid);
+      }
+      const right=document.createElement('span');right.className='speed-model-row-r';
+      const avgM=effectiveAvgTps(m);
+      const tpsEl=document.createElement('strong');tpsEl.className='speed-model-row-tps';tpsEl.textContent=avgM!==null?`${rate(avgM)} tok/s`:'—';
+      const reqEl=document.createElement('span');reqEl.className='speed-model-row-req';reqEl.textContent=t('tpsModelReqs',{n:m.requests});
+      right.append(tpsEl,reqEl);
+      btn.append(left,right);
+      btn.addEventListener('click',()=>{
+        const nextKey=m.active?null:m.key;
+        if((selectedModelKey||view.activeItem?.key)===m.key)return;
+        selectedModelKey=nextKey;
+        tpsChartHoverIdx=null;
+        renderSpeedModels(data?.speed);
+        renderLiveTpsReadouts();
+        renderTpsChart();
+        updateLiveTiming();
+        position();
+      });
+      return btn;
+    }));
+  }
   function liveWorkingMetrics(speed,now=Date.now()){
-    const baseTokens=typeof speed?.counts?.output==='number'?speed.counts.output:0;
+    const baseTokens=typeof speed?.activeModelOutputTokens==='number'&&Number.isFinite(speed.activeModelOutputTokens)
+      ? speed.activeModelOutputTokens
+      : (typeof speed?.counts?.output==='number'?speed.counts.output:0);
     const lt=speed?.liveTiming,ls=speed?.liveStream;
     const running=Boolean(lt?.isRunning);
     const liveBytes=running&&typeof ls?.bytes==='number'&&Number.isFinite(ls.bytes)&&ls.bytes>0?ls.bytes:0;
     const estLiveTokens=liveBytes>0?Math.round(liveBytes/3.7):0;
-    const hasBaseWorking=typeof speed?.workingSeconds==='number'&&Number.isFinite(speed.workingSeconds)&&speed.workingSeconds>0;
-    const baseSec=hasBaseWorking?speed.workingSeconds:0;
+    const hasModelBase=typeof speed?.activeModelWorkingSeconds==='number'&&Number.isFinite(speed.activeModelWorkingSeconds);
+    const hasBaseWorking=hasModelBase?speed.activeModelWorkingSeconds>0:(typeof speed?.workingSeconds==='number'&&Number.isFinite(speed.workingSeconds)&&speed.workingSeconds>0);
+    const baseSec=hasModelBase?speed.activeModelWorkingSeconds:(hasBaseWorking?speed.workingSeconds:0);
     let sinceMs=lt?.liveWorkingSince?Date.parse(lt.liveWorkingSince):NaN;
     if(!Number.isFinite(sinceMs)&&ttftState.phase==='waiting'&&ttftState.waitStartMs>0)sinceMs=ttftState.waitStartMs;
     if(!Number.isFinite(sinceMs)&&running){
@@ -2371,8 +2506,8 @@ module.exports = function installAgPulseInlineWidget() {
       onFinish:isOpen=>{if(isOpen)snapTraceBottom();}
     });
   }
-  function resetStreamState(cid=null,reqs=-1,histSig=''){
-    streamState={convo:cid,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,liveDecodeTps:null,lastCompletedReqs:reqs,lastHistSig:histSig};
+  function resetStreamState(cid=null,reqs=-1,histSig='',activeModelKey=null){
+    streamState={convo:cid,activeModelKey,stepIdx:-1,samples:[],startedAtMs:0,lastBytes:0,lastByteAt:0,lastPlotAt:0,liveTps:null,liveDecodeTps:null,lastCompletedReqs:reqs,lastHistSig:histSig};
   }
   function seedTpsSeries(speed){
     if(!speed){
@@ -2380,14 +2515,15 @@ module.exports = function installAgPulseInlineWidget() {
       return;
     }
     const cid=lastConversation||speed.conversationId||'';
+    const actKey=speed.activeModelKey||null;
     const histSrc=speed.workingHistory?.length?speed.workingHistory:(speed.tpsHistory||[]);
     const allowZero=Boolean(speed.workingHistory?.length);
     const hist=histSrc.map(p=>p?.tps).filter(n=>typeof n==='number'&&Number.isFinite(n)&&(allowZero?n>=0:n>0));
     const histSig=hist.join(',');
     const initial=effectiveLatestTps(speed)??effectiveAvgTps(speed);
-    if(tpsSeriesConvo!==cid){
+    if(tpsSeriesConvo!==cid||streamState.activeModelKey!==actKey){
       tpsSeriesConvo=cid;
-      resetStreamState(cid,typeof speed.requests==='number'?speed.requests:0,histSig);
+      resetStreamState(cid,typeof speed.requests==='number'?speed.requests:0,histSig,actKey);
       if(hist.length)tpsSeries=hist.slice(-24);
       else tpsSeries=initial!==null?[initial]:[];
     }else if(hist.length&&histSig!==streamState.lastHistSig&&!isModelActivelyGenerating(speed)){
@@ -2705,7 +2841,11 @@ module.exports = function installAgPulseInlineWidget() {
     }
     text('tps',chipDisplay);
     renderSpeedOdometer(chipDisplay,true);
-    text('speed-hero-tps',tpsText);
+    const view=resolveSpeedModelView(speed);
+    const cardAvg=view.isViewingActive?liveSession:effectiveAvgTps(view.item);
+    const cardLatest=view.isViewingActive?(activeCycle!==null?activeCycle:latest):effectiveLatestTps(view.item);
+    const cardHeroVal=cardAvg??cardLatest;
+    text('speed-hero-tps',rate(cardHeroVal));
     text('mini-speed-tps',typeof sessionVal==='number'&&Number.isFinite(sessionVal)?`${tpsText} tok/s`:'—');
     if(waitingTtft){
       text('mini-speed-avg',`${t('firstToken')} ${shortElapsed(waitSec)}`);
@@ -2714,9 +2854,9 @@ module.exports = function installAgPulseInlineWidget() {
     }else{
       text('mini-speed-avg',typeof liveSession==='number'&&Number.isFinite(liveSession)?`${t('tpsAvg')} ${rate(liveSession)}`:'');
     }
-    const lastVal=activeCycle!==null?activeCycle:latest;
-    const lastStr=typeof lastVal==='number'?rate(lastVal):speed?.latestRateStatus==='unreliable'?t('timingUnreliable'):speed?.latestRateStatus==='legacy'?t('ratePending'):rate(lastVal);
-    const avgStr=speed?.latestRateStatus==='legacy'&&liveSession===null?t('ratePending'):rate(liveSession);
+    const cardRateStatus=view.item?.latestRateStatus??speed?.latestRateStatus;
+    const lastStr=typeof cardLatest==='number'?rate(cardLatest):cardRateStatus==='unreliable'?t('timingUnreliable'):cardRateStatus==='legacy'?t('ratePending'):rate(cardLatest);
+    const avgStr=cardRateStatus==='legacy'&&cardAvg===null?t('ratePending'):rate(cardAvg);
     text('tps-last-avg',`${lastStr} / ${avgStr}`);
   }
   function renderTpsChart(){
@@ -2724,9 +2864,10 @@ module.exports = function installAgPulseInlineWidget() {
     const svgEl=$('tps-chart-svg'),emptyEl=$('tps-chart-empty'),hoverEl=$('tps-chart-hover');
     if(!svgEl||!emptyEl)return;
     const speed=data?.speed;
-    const avg=effectiveAvgTps(speed);
-    const pts=tpsSeries;
-    const holdActive=ttftState.phase==='hold'&&Date.now()<ttftState.holdUntilMs&&typeof ttftState.holdValue==='number'&&Number.isFinite(ttftState.holdValue);
+    const view=resolveSpeedModelView(speed);
+    const avg=view.isViewingActive?effectiveAvgTps(speed):effectiveAvgTps(view.item);
+    const pts=displayedTpsPoints(speed);
+    const holdActive=view.isViewingActive&&ttftState.phase==='hold'&&Date.now()<ttftState.holdUntilMs&&typeof ttftState.holdValue==='number'&&Number.isFinite(ttftState.holdValue);
     const holdBadge=holdActive?t('ttftLiveBadge',{value:seconds(ttftState.holdValue)}):'';
     if(!pts.length){
       hidden(emptyEl,false);
@@ -2761,7 +2902,7 @@ module.exports = function installAgPulseInlineWidget() {
     text('tps-chart-avg-label',avg!==null?`${t('tpsAvg')} ${rate(avg)}`:'—');
     text('tps-chart-hover',hoverIdx!==null?`${rate(pts[hoverIdx])} tok/s`:holdBadge);
     if(hoverEl){if(hoverIdx===null&&holdActive)hoverEl.dataset.ttft='1';else delete hoverEl.dataset.ttft;}
-    const generating=isModelActivelyGenerating(speed);
+    const generating=view.isViewingActive&&isModelActivelyGenerating(speed);
     const chartMarkup=`<defs><linearGradient id="ag-tps-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--pulse-accent)" stop-opacity="0.28"/><stop offset="100%" stop-color="var(--pulse-accent)" stop-opacity="0.02"/></linearGradient></defs>`
       +`<line x1="${padL}" y1="${padT}" x2="${W-padR}" y2="${padT}" stroke="var(--pulse-separator)" stroke-width="0.8"/>`
       +`<line x1="${padL}" y1="${midY}" x2="${W-padR}" y2="${midY}" stroke="var(--pulse-separator)" stroke-width="0.8" stroke-dasharray="2 3"/>`
@@ -2877,7 +3018,6 @@ module.exports = function installAgPulseInlineWidget() {
     style($('context-ring'),'--used-angle',`${hasCapacity?Math.min(1,context.usedFraction)*360:0}deg`);
     text('context-summary',hasCapacity?t('contextUsed',{used:Math.round(context.usedFraction*100),remaining:Math.round(context.remainingFraction*100)}):t(empty?'waitingRequest':'contextUnknown'));
     text('context-tokens',context?t('contextTokens',{used:compact(context.usedTokens),max:context.maxTokens===null?'—':compact(context.maxTokens)}):'—');
-    text('context-model',context?.model||'—');
     const restored=context&&(speed.contextRestored===true||speed.restoredFromHistory&&speed.contextRestored!==false);
     text('context-note',[context?t('contextBasis'):t(empty?'newConversationStats':'contextUnavailable'),restored?t('contextSaved',{time:speed.savedAt?language.resetDate(speed.savedAt):'—'}):'',hasCapacity&&context.usedFraction>1?t('contextExceeded'):''].filter(Boolean).join(' '));
     renderContextBreakdown(context);
@@ -2888,6 +3028,7 @@ module.exports = function installAgPulseInlineWidget() {
     syncTtftState(speed);
     syncCompletedTpsSample(speed);
     sampleLiveStreamingTps();
+    renderSpeedModels(speed);
     renderLiveTpsReadouts();
     renderTpsChart();
     updateLiveTiming();
