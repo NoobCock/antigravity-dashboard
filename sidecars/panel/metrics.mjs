@@ -378,10 +378,15 @@ export function trajectoryMetrics(response) {
     const outputTps = totalOut !== null && totalOut > 0 && fullGenSeconds !== null && fullGenSeconds >= 0.25 && fullGenSeconds < 7200
       ? totalOut / fullGenSeconds
       : null;
-    const rawDisplay = String(chat.modelDisplayName || chat.responseModel || chat.model || usage.model || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120);
-    const rawModelId = String(chat.responseModel || usage.model || chat.model || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120);
+    const PLACEHOLDER_MODEL_RE = /^MODEL_PLACEHOLDER_M\d+$/i;
+    const realModelStr = v => { const s = String(v || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120); return s && !PLACEHOLDER_MODEL_RE.test(s) ? s : ''; };
+    const rawDisplay = realModelStr(chat.modelDisplayName) || realModelStr(chat.responseModel) || realModelStr(chat.model) || realModelStr(usage.model);
+    const rawModelId = realModelStr(chat.responseModel) || realModelStr(usage.model) || realModelStr(chat.model);
+    const hasTokens = Boolean((tokenCount(usage.inputTokens) ?? 0) > 0 || (tokenCount(usage.cacheReadTokens) ?? 0) > 0 || (tokenCount(usage.cacheWriteTokens) ?? 0) > 0 || (output ?? 0) > 0 || (responseTokens ?? 0) > 0 || (thinking ?? 0) > 0);
+    const isEmptyStub = !hasTokens && !(duration > 0) && !(fullGenSeconds > 0) && ttft === null;
+    const hadPlaceholderOnly = !rawDisplay && !rawModelId && [chat.modelDisplayName, chat.responseModel, chat.model, usage.model].some(v => PLACEHOLDER_MODEL_RE.test(String(v || '').trim()));
     const modelKey = `${rawDisplay}|${rawModelId}`;
-    const sample = { responseTokens, thinkingTokens: thinking, totalOut, fullGenSeconds, outputTps, duration, ttft, reasons, toolOnly,
+    const sample = { responseTokens, thinkingTokens: thinking, totalOut, fullGenSeconds, outputTps, duration, ttft, reasons, toolOnly, isEmptyStub, hadPlaceholderOnly,
       createdAtMs: tsMs(chat.chatStartMetadata?.createdAt),
       tps: responseTokens !== null && duration > 0 ? responseTokens / duration : null,
       model: rawDisplay, modelId: rawModelId || null, modelKey, basis,
@@ -963,16 +968,33 @@ export function trajectoryMetrics(response) {
   }
   const recentTtfts = ttftValues.slice(-30);
   const avgTtftSeconds = recentTtfts.length ? recentTtfts.reduce((sum, v) => sum + v, 0) / recentTtfts.length : null;
-  const lastGen = [...generators].reverse().find(g => g.chatModel) || null;
+  const PLACEHOLDER_MODEL_RE = /^MODEL_PLACEHOLDER_M\d+$/i;
+  const realModelStr = v => { const s = String(v || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120); return s && !PLACEHOLDER_MODEL_RE.test(s) ? s : ''; };
+  // Backfill missing responseModel on retry/aborted samples from the same session's displayName -> real responseModel map.
+  const displayToRealId = new Map();
+  for (const s of samples) {
+    if (s.model && s.modelId) displayToRealId.set(s.model, s.modelId);
+  }
+  for (const s of samples) {
+    if (!s.modelId && s.model && displayToRealId.has(s.model)) {
+      s.modelId = displayToRealId.get(s.model);
+      s.modelKey = `${s.model}|${s.modelId}`;
+    }
+  }
+  const lastGen = [...generators].reverse().find(g => g.chatModel && (realModelStr(g.chatModel.modelDisplayName) || realModelStr(g.chatModel.responseModel))) || [...generators].reverse().find(g => g.chatModel) || null;
   const lastChat = lastGen?.chatModel;
-  const activeModel = latest?.model || String(lastChat?.modelDisplayName || lastChat?.responseModel || lastChat?.model || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120) || null;
-  const activeModelId = latest?.modelId || String(lastChat?.responseModel || lastChat?.usage?.model || lastChat?.model || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 120) || null;
-  const activeModelKey = latest?.modelKey || (activeModel || activeModelId ? `${activeModel || ''}|${activeModelId || ''}` : null);
+  const latestRealSample = [...samples].reverse().find(s => !s.isEmptyStub && (s.model || s.modelId)) || [...samples].reverse().find(s => s.model || s.modelId) || latest;
+  const activeModel = latestRealSample?.model || realModelStr(lastChat?.modelDisplayName) || realModelStr(lastChat?.responseModel) || realModelStr(lastChat?.model) || null;
+  const activeModelId = latestRealSample?.modelId || realModelStr(lastChat?.responseModel) || realModelStr(lastChat?.usage?.model) || realModelStr(lastChat?.model) || (activeModel ? displayToRealId.get(activeModel) || null : null);
+  const activeModelKey = latestRealSample?.modelKey && (latestRealSample.model || latestRealSample.modelId)
+    ? latestRealSample.modelKey
+    : (activeModel || activeModelId ? `${activeModel || ''}|${activeModelId || ''}` : null);
 
   // Per-model / thinking-effort TPS buckets: switching model or effort recalculates
   // independently, while switching back to an earlier model merges cumulatively.
   const modelBuckets = new Map();
   for (const [si, s] of samples.entries()) {
+    if (s.isEmptyStub || s.hadPlaceholderOnly) continue;
     let b = modelBuckets.get(s.modelKey);
     if (!b) {
       b = { key: s.modelKey, model: s.model || s.modelId || 'Unknown', modelId: s.modelId || null, samples: [], cycles: [], lastOrder: si };
@@ -981,9 +1003,9 @@ export function trajectoryMetrics(response) {
     b.samples.push(s);
     b.lastOrder = si;
   }
-  let cycleModelFallback = samples[0]?.modelKey || null;
+  let cycleModelFallback = samples.find(s => !s.isEmptyStub && modelBuckets.has(s.modelKey))?.modelKey || null;
   for (const cyc of cycles) {
-    const cycSamples = [...cyc.samples];
+    const cycSamples = [...cyc.samples].filter(s => !s.isEmptyStub && modelBuckets.has(s.modelKey));
     const mk = cycSamples.length ? cycSamples.at(-1).modelKey : cycleModelFallback;
     if (mk && modelBuckets.has(mk)) {
       modelBuckets.get(mk).cycles.push(cyc);
@@ -992,7 +1014,7 @@ export function trajectoryMetrics(response) {
   }
   const singleModelSession = modelBuckets.size <= 1;
   const bucketOrder = new Map([...modelBuckets.values()].map(b => [b.key, b.lastOrder]));
-  const modelTps = [...modelBuckets.values()].map(b => {
+  const rawModelTps = [...modelBuckets.values()].map(b => {
     const isAct = b.key === activeModelKey;
     if (singleModelSession) {
       return {
@@ -1079,6 +1101,11 @@ export function trajectoryMetrics(response) {
       latestRateStatus: mLatest?.status ?? 'missing',
     };
   }).sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || (bucketOrder.get(b.key) ?? 0) - (bucketOrder.get(a.key) ?? 0));
+  const hasMeasuredBucket = rawModelTps.some(m => m.outputTokens > 0 || m.measuredRequests > 0 || m.workingTps !== null || m.outputTps !== null || m.tps !== null || m.ttftSeconds !== null);
+  const modelTps = hasMeasuredBucket
+    ? rawModelTps.filter(m => m.outputTokens > 0 || m.measuredRequests > 0 || m.workingTps !== null || m.outputTps !== null || m.tps !== null || m.ttftSeconds !== null)
+    : rawModelTps;
+  if (modelTps.length && !modelTps.some(m => m.active)) modelTps[0].active = true;
   const activeEntry = modelTps.find(m => m.active) || modelTps[0] || null;
   const topTps = activeEntry ? activeEntry.tps : (streamingSeconds > 0 ? sampledTokens / streamingSeconds : null);
   const topLatestTps = activeEntry ? activeEntry.latestTps : (latest?.status === 'ok' ? latest.tps : null);

@@ -615,3 +615,27 @@ test('recalculates TPS independently per model/thinking effort, preserves intern
   assert.equal(Math.round(med.workingTps), 40);
   assert.equal(med.ttftSeconds, 2);
 });
+
+test('never leaks MODEL_PLACEHOLDER_Mxxx or empty failed-attempt stubs into modelId or modelTps', () => {
+  const m = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-09T02:00:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: '2026-12-09T02:00:00Z', viewableAt: '2026-12-09T02:00:02Z', finishedGeneratingAt: '2026-12-09T02:00:10Z' }, plannerResponse: { response: 'ok' } },
+      ],
+      generatorMetadata: [
+        { stepIndices: [1], chatModel: { model: 'MODEL_PLACEHOLDER_M535', modelDisplayName: 'Gemini 4 Neon (XHigh)', responseModel: 'gemini-4-neon-r', timeToFirstToken: '2s', streamingDuration: '8s', usage: { inputTokens: '100', outputTokens: '400', responseOutputTokens: '400', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'ok-1' } } },
+        // Empty failed attempt on the same model missing responseModel
+        { chatModel: { model: 'MODEL_PLACEHOLDER_M535', modelDisplayName: 'Gemini 4 Neon (XHigh)', timeToFirstToken: '0s', streamingDuration: '0s', usage: { model: 'MODEL_PLACEHOLDER_M535', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI' } } },
+        // Internal empty stub with only placeholder enum
+        { chatModel: { model: 'MODEL_PLACEHOLDER_M318', timeToFirstToken: '0s', streamingDuration: '0s', usage: { model: 'MODEL_PLACEHOLDER_M318', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI' } } },
+      ],
+    },
+  });
+  assert.equal(m.model, 'Gemini 4 Neon (XHigh)');
+  assert.equal(m.modelId, 'gemini-4-neon-r');
+  assert.equal(m.modelTps.length, 1);
+  assert.equal(m.modelTps[0].modelId, 'gemini-4-neon-r');
+  assert.equal(m.modelTps.some(x => /MODEL_PLACEHOLDER/i.test(String(x.modelId || x.model))), false);
+});
