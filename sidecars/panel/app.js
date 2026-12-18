@@ -236,8 +236,8 @@ function syncTtftState(speed) {
 }
 
 const effectiveStreamAvgTps = speed => typeof speed?.outputTps === 'number' && Number.isFinite(speed.outputTps) ? speed.outputTps : (typeof speed?.tps === 'number' && Number.isFinite(speed.tps) ? speed.tps : null);
-const effectiveAvgTps = speed => typeof speed?.workingTps === 'number' && Number.isFinite(speed.workingTps) ? speed.workingTps : effectiveStreamAvgTps(speed);
-const effectiveLatestTps = speed => typeof speed?.latestWorkingTps === 'number' && Number.isFinite(speed.latestWorkingTps) ? speed.latestWorkingTps : (typeof speed?.latestOutputTps === 'number' && Number.isFinite(speed.latestOutputTps) ? speed.latestOutputTps : (typeof speed?.latestTps === 'number' && Number.isFinite(speed.latestTps) ? speed.latestTps : null));
+const effectiveAvgTps = speed => effectiveStreamAvgTps(speed) ?? (typeof speed?.workingTps === 'number' && Number.isFinite(speed.workingTps) ? speed.workingTps : null);
+const effectiveLatestTps = speed => typeof speed?.latestOutputTps === 'number' && Number.isFinite(speed.latestOutputTps) ? speed.latestOutputTps : (typeof speed?.latestTps === 'number' && Number.isFinite(speed.latestTps) ? speed.latestTps : (typeof speed?.latestWorkingTps === 'number' && Number.isFinite(speed.latestWorkingTps) ? speed.latestWorkingTps : null));
 const isModelGenerating = speed => Boolean(speed?.liveTiming?.isRunning && (speed?.liveStream || (speed?.liveTiming?.activeModelStartedAt && !speed?.liveTiming?.activeToolStartedAt)));
 
 function resolveSpeedModelView(speed) {
@@ -251,8 +251,9 @@ function resolveSpeedModelView(speed) {
 function displayedTpsPoints(speed) {
   const view = resolveSpeedModelView(speed);
   if (view.isViewingActive || !view.item) return tpsSeries;
-  const src = view.item.workingHistory?.length ? view.item.workingHistory : (view.item.tpsHistory || []);
-  const allowZero = Boolean(view.item.workingHistory?.length);
+  const useStreamHist = Boolean(view.item.tpsHistory?.length);
+  const src = useStreamHist ? view.item.tpsHistory : (view.item.workingHistory || []);
+  const allowZero = !useStreamHist && Boolean(src.length);
   const hist = src.map(p => p?.tps).filter(n => typeof n === 'number' && Number.isFinite(n) && (allowZero ? n >= 0 : n > 0));
   if (hist.length) return hist.slice(-24);
   const fallback = effectiveLatestTps(view.item) ?? effectiveAvgTps(view.item);
@@ -365,14 +366,13 @@ function renderLiveTpsReadouts(now = Date.now()) {
   if (!snapshot) return;
   const speed = snapshot.speed;
   const avg = effectiveAvgTps(speed), latest = effectiveLatestTps(speed);
-  const lw = speed && (speed.liveTiming?.isRunning || ttftState.phase === 'waiting') ? liveWorkingMetrics(speed, now) : null;
-  const liveSession = lw?.avgTps !== null && lw?.avgTps !== undefined ? lw.avgTps : avg;
+  const liveSession = avg;
   const sessionVal = liveSession ?? latest;
-  const activeCycle = lw?.cycleTps !== null && lw?.cycleTps !== undefined ? lw.cycleTps : null;
+  const activeDecode = speed && isModelGenerating(speed) && typeof streamState.liveDecodeTps === 'number' && Number.isFinite(streamState.liveDecodeTps) ? streamState.liveDecodeTps : null;
   if ($('strip-tps')) $('strip-tps').textContent = rate(sessionVal);
   const view = resolveSpeedModelView(speed);
   const cardAvg = view.isViewingActive ? liveSession : effectiveAvgTps(view.item);
-  const cardLatest = view.isViewingActive ? (activeCycle !== null ? activeCycle : latest) : effectiveLatestTps(view.item);
+  const cardLatest = view.isViewingActive ? (activeDecode !== null ? activeDecode : latest) : effectiveLatestTps(view.item);
   const cardRateStatus = view.item?.latestRateStatus ?? speed?.latestRateStatus;
   const lastTpsStr = typeof cardLatest === 'number' ? rate(cardLatest) : cardRateStatus === 'unreliable' ? t('timingUnreliable') : cardRateStatus === 'legacy' ? t('ratePending') : rate(cardLatest);
   const avgTpsStr = cardRateStatus === 'legacy' && cardAvg === null ? t('ratePending') : rate(cardAvg);
@@ -636,8 +636,9 @@ function seedTpsSeries(speed) {
   }
   const cid = speed.conversationId || '';
   const actKey = speed.activeModelKey || null;
-  const histSrc = speed.workingHistory?.length ? speed.workingHistory : (speed.tpsHistory || []);
-  const allowZero = Boolean(speed.workingHistory?.length);
+  const useStreamHist = Boolean(speed.tpsHistory?.length);
+  const histSrc = useStreamHist ? speed.tpsHistory : (speed.workingHistory || []);
+  const allowZero = !useStreamHist && Boolean(histSrc.length);
   const hist = histSrc.map(p => p?.tps).filter(n => typeof n === 'number' && Number.isFinite(n) && (allowZero ? n >= 0 : n > 0));
   const histSig = hist.join(',');
   const init = effectiveLatestTps(speed) ?? effectiveAvgTps(speed);
@@ -667,8 +668,9 @@ function syncCompletedTpsSample(speed) {
     streamState.liveDecodeTps = null;
     streamState.stepIdx = -1;
     streamState.samples = [];
-    const histSrc = speed.workingHistory?.length ? speed.workingHistory : (speed.tpsHistory || []);
-    const allowZero = Boolean(speed.workingHistory?.length);
+    const useStreamHist = Boolean(speed.tpsHistory?.length);
+    const histSrc = useStreamHist ? speed.tpsHistory : (speed.workingHistory || []);
+    const allowZero = !useStreamHist && Boolean(histSrc.length);
     const hist = histSrc.map(p => p?.tps).filter(n => typeof n === 'number' && Number.isFinite(n) && (allowZero ? n >= 0 : n > 0));
     if (hist.length) {
       streamState.lastHistSig = hist.join(',');
@@ -711,7 +713,7 @@ function sampleLiveStreamingTps() {
       const decRef = effectiveStreamAvgTps(speed);
       const cap = decRef && decRef > 0 ? Math.max(600, decRef * 5) : 1200;
       streamState.liveDecodeTps = Math.min(raw, cap);
-      streamState.liveTps = lw.cycleTps ?? lw.avgTps ?? streamState.liveDecodeTps;
+      streamState.liveTps = streamState.liveDecodeTps ?? lw.cycleTps;
       streamState.lastPlotAt = now;
       if (streamState.liveTps !== null) {
         tpsSeries.push(Math.round(streamState.liveTps * 10) / 10); if (tpsSeries.length > 40) tpsSeries.shift();
@@ -738,7 +740,7 @@ function sampleLiveStreamingTps() {
       const cap = decRef && decRef > 0 ? Math.max(600, decRef * 5) : 1200;
       const bounded = spanSec < 2.5 ? Math.min(winTps, cap) : winTps;
       streamState.liveDecodeTps = streamState.liveDecodeTps !== null ? streamState.liveDecodeTps * 0.4 + bounded * 0.6 : bounded;
-      streamState.liveTps = lw.cycleTps ?? lw.avgTps ?? streamState.liveDecodeTps;
+      streamState.liveTps = streamState.liveDecodeTps ?? lw.cycleTps;
       if (now - streamState.lastPlotAt >= Math.max(350, sampleIntervalMs * 0.8)) {
         streamState.lastPlotAt = now;
         if (streamState.liveTps !== null) {

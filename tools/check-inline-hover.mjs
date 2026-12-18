@@ -354,7 +354,7 @@ try{
     assert.match(await host(page).locator('#work-stage').textContent(),/Retry #3/);
     assert.equal(await host(page).locator('#work-decode-tag').count(),0);
     const heroVal=parseFloat(await host(page).locator('#speed-hero-tps').textContent());
-    assert.ok(heroVal>10&&heroVal<30,`Hero TPS must reflect end-to-end Working TPS (<30), not 160.0 decode: got ${heroVal}`);
+    assert.equal(heroVal,160,`Hero TPS must show pure model outputTps (160.0) instead of tool/retry-diluted workingTps (24): got ${heroVal}`);
     await host(page).locator('#work-toggle').click();
     await host(page).locator('#work-panel[data-open="true"]').waitFor();
     await page.clock.runFor(280);

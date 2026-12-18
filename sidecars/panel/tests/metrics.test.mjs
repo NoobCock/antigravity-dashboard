@@ -639,3 +639,44 @@ test('never leaks MODEL_PLACEHOLDER_Mxxx or empty failed-attempt stubs into mode
   assert.equal(m.modelTps[0].modelId, 'gemini-4-neon-r');
   assert.equal(m.modelTps.some(x => /MODEL_PLACEHOLDER/i.test(String(x.modelId || x.model))), false);
 });
+
+test('excludes ask_question and schedule idle-wait tools from toolSeconds, workingSeconds, and live TPS ticking', () => {
+  const active = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_RUNNING',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-19T01:00:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: '2026-12-19T01:00:00Z', viewableAt: '2026-12-19T01:00:02Z', finishedGeneratingAt: '2026-12-19T01:00:06Z' }, plannerResponse: { toolCalls: [{}] } },
+        { type: 'CORTEX_STEP_TYPE_TOOL', status: 'CORTEX_STEP_STATUS_RUNNING', metadata: { startedAt: '2026-12-19T01:00:06Z', toolCall: { name: 'ask_question' } } },
+      ],
+      generatorMetadata: [
+        { stepIndices: [1], chatModel: { modelDisplayName: 'Gemini Helium (High)', responseModel: 'gemini-4-helium', timeToFirstToken: '2s', streamingDuration: '4s', usage: { inputTokens: '100', outputTokens: '800', responseOutputTokens: '800', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'iq-1' } } },
+      ],
+    },
+  });
+  assert.equal(active.liveTiming.waitingUser, true);
+  assert.equal(active.liveTiming.waitingFirstToken, false);
+  assert.equal(active.liveTiming.activeToolStartedAt, null);
+  assert.equal(active.liveTiming.liveWorkingSince, null);
+  assert.equal(active.liveActivity, null);
+  assert.equal(active.outputTps, 200);
+
+  const settled = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    trajectory: {
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2026-12-19T01:00:00Z' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: '2026-12-19T01:00:00Z', viewableAt: '2026-12-19T01:00:02Z', finishedGeneratingAt: '2026-12-19T01:00:06Z' }, plannerResponse: { toolCalls: [{}] } },
+        { type: 'CORTEX_STEP_TYPE_TOOL', status: 'CORTEX_STEP_STATUS_DONE', metadata: { startedAt: '2026-12-19T01:00:06Z', completedAt: '2026-12-19T01:04:06Z', toolCall: { name: 'ask_question' } } },
+        { type: 'CORTEX_STEP_TYPE_TOOL', status: 'CORTEX_STEP_STATUS_DONE', metadata: { startedAt: '2026-12-19T01:04:06Z', completedAt: '2026-12-19T01:08:06Z', toolCall: { name: 'schedule' } } },
+        { type: 'CORTEX_STEP_TYPE_RUN_COMMAND', status: 'CORTEX_STEP_STATUS_DONE', metadata: { startedAt: '2026-12-19T01:08:06Z', completedAt: '2026-12-19T01:08:10Z', toolCall: { name: 'run_command' } } },
+      ],
+      generatorMetadata: [
+        { stepIndices: [1], chatModel: { modelDisplayName: 'Gemini Helium (High)', responseModel: 'gemini-4-helium', timeToFirstToken: '2s', streamingDuration: '4s', usage: { inputTokens: '100', outputTokens: '800', responseOutputTokens: '800', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'iq-2' } } },
+      ],
+    },
+  });
+  assert.equal(settled.toolSeconds, 4);
+  assert.equal(settled.workingSeconds, 10);
+  assert.equal(settled.outputTps, 200);
+});

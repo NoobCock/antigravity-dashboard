@@ -410,6 +410,7 @@ export function trajectoryMetrics(response) {
   const basisSamples = accepted.length ? accepted : samples;
   const PLANNER_STEP_RE = /PLANNER_RESPONSE/i;
   const TOOL_STEP_RE = /SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL/i;
+  const IDLE_WAIT_TOOL_RE = /^(?:ask_question|schedule)$/i;
   const ACTIVE_PLANNER_STATUS_RE = /RUNNING|IN_PROGRESS|GENERATING|STREAMING|PENDING|WAITING|QUEUED|EXECUTING/i;
   const ACTIVE_TOOL_STATUS_RE = /RUNNING|EXECUTING|IN_PROGRESS|PENDING|QUEUED|WAITING/i;
   const SETTLED_STEP_STATUS_RE = /DONE|COMPLETED|CLEARED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR|SKIPPED/i;
@@ -417,8 +418,12 @@ export function trajectoryMetrics(response) {
   const isErrorStep = s => /ERROR_MESSAGE/i.test(String(s?.type || ''));
   const isCheckpointStep = s => /CHECKPOINT/i.test(String(s?.type || ''));
   const isToolStep = s => !isPlannerStep(s) && !isErrorStep(s) && (TOOL_STEP_RE.test(String(s?.type || '')) || Boolean(s?.metadata?.toolCall));
+  const isIdleWaitTool = s => {
+    const name = safeToolName(s);
+    return Boolean(name && IDLE_WAIT_TOOL_RE.test(name));
+  };
   const tools = steps.filter(isToolStep);
-  const completedToolIntervals = tools.map(s => [tsMs(s.metadata?.s ?? s.metadata?.startedAt ?? s.metadata?.createdAt), tsMs(s.metadata?.e ?? s.metadata?.completedAt)]);
+  const completedToolIntervals = tools.filter(s => !isIdleWaitTool(s)).map(s => [tsMs(s.metadata?.s ?? s.metadata?.startedAt ?? s.metadata?.createdAt), tsMs(s.metadata?.e ?? s.metadata?.completedAt)]);
   const toolSeconds = unionSeconds(completedToolIntervals);
   let lastGenStep = -1;
   for (const g of generators) {
@@ -450,7 +455,7 @@ export function trajectoryMetrics(response) {
   const isRunning = /RUNNING|EXECUTING|IN_PROGRESS|GENERATING|STREAMING|PENDING|QUEUED|WORKING|STARTING/i.test(String(response.status || ''))
     || (activePlannerIdx >= 0 && activePlannerIdx > lastGenStep);
   let activeToolStartedAt = null, activeModelStartedAt = null, liveStream = null;
-  let waitingFirstToken = false, firstTokenWaitStartedAt = null, waitingRequestKey = null;
+  let waitingFirstToken = false, firstTokenWaitStartedAt = null, waitingRequestKey = null, waitingUser = false;
   let liveActivity = null;
   const hasRespField = p => Boolean(
     p?.response === '1'
@@ -555,7 +560,7 @@ export function trajectoryMetrics(response) {
       }
     } else {
       const maxCompletedToolEnd = completedToolIntervals.reduce((max, [, end]) => Number.isFinite(end) ? Math.max(max, end) : max, 0);
-      const activeTools = [];
+      const activeTools = [], activeIdleWaits = [];
       for (let i = lastUserInputStep + 1; i < steps.length; i++) {
         const s = steps[i];
         const isCp = isCheckpointStep(s);
@@ -566,10 +571,11 @@ export function trajectoryMetrics(response) {
         const startedMs = tsMs(s.metadata?.s ?? s.metadata?.startedAt);
         const createdMs = tsMs(s.metadata?.c ?? s.metadata?.createdAt);
         const toolName = isCp ? '/compact' : safeToolName(s);
+        const bucket = !isCp && isIdleWaitTool(s) ? activeIdleWaits : activeTools;
         if (Number.isFinite(startedMs)) {
-          activeTools.push({ startMs: startedMs, stage: isCp ? 'compacting' : toolCategory(s), ...(toolName ? { tool: toolName } : {}) });
+          bucket.push({ startMs: startedMs, stage: isCp ? 'compacting' : toolCategory(s), ...(toolName ? { tool: toolName } : {}) });
         } else if ((ACTIVE_TOOL_STATUS_RE.test(statusStr) || isCp) && Number.isFinite(createdMs)) {
-          activeTools.push({ startMs: createdMs, stage: isCp ? 'compacting' : toolCategory(s), ...(toolName ? { tool: toolName } : {}) });
+          bucket.push({ startMs: createdMs, stage: isCp ? 'compacting' : toolCategory(s), ...(toolName ? { tool: toolName } : {}) });
         }
       }
       if (activeTools.length) {
@@ -585,6 +591,8 @@ export function trajectoryMetrics(response) {
           activeToolCount: activeTools.length,
           streamBytes: 0,
         };
+      } else if (activeIdleWaits.length) {
+        waitingUser = true;
       } else {
         let modelStartMs = NaN;
         for (let i = steps.length - 1; i > lastUserInputStep; i--) {
@@ -787,9 +795,14 @@ export function trajectoryMetrics(response) {
       continue;
     }
     if (isToolStep(s)) {
-      const cat = toolCategory(s);
       const ts = tsMs(meta?.s ?? meta?.startedAt ?? meta?.createdAt);
       const te = tsMs(meta?.e ?? meta?.completedAt);
+      if (isIdleWaitTool(s)) {
+        if (Number.isFinite(te)) lastAnchorMs = Number.isFinite(lastAnchorMs) ? Math.max(lastAnchorMs, te) : te;
+        else if (Number.isFinite(ts)) lastAnchorMs = Number.isFinite(lastAnchorMs) ? Math.max(lastAnchorMs, ts) : ts;
+        continue;
+      }
+      const cat = toolCategory(s);
       if (Number.isFinite(te) || SETTLED_STEP_STATUS_RE.test(String(s.status || ''))) phaseCounts[cat]++;
       if (Number.isFinite(ts) && Number.isFinite(te) && te >= ts && te - ts < 7200000) {
         phaseIntervals[cat].push([ts, te]);
@@ -1329,7 +1342,7 @@ export function trajectoryMetrics(response) {
     rateBasis: basisSamples.length && basisSamples.every(s => s.basis === 'response') ? 'response' : 'all-output',
     streamingSeconds, modelSeconds, toolSeconds, ttftSeconds: topTtftSeconds,
     latestTtftSeconds: topLatestTtftSeconds,
-    liveTiming: { isRunning, activeModelStartedAt, activeToolStartedAt, waitingFirstToken, firstTokenWaitStartedAt, waitingRequestKey, liveWorkingSince, lastSettledEndAt },
+    liveTiming: { isRunning, activeModelStartedAt, activeToolStartedAt, waitingFirstToken, firstTokenWaitStartedAt, waitingRequestKey, liveWorkingSince, lastSettledEndAt, ...(waitingUser ? { waitingUser: true } : {}) },
     liveActivity,
     recentTrace,
     previousFailure,
