@@ -1,6 +1,6 @@
 {
   "name": "antigravity-dashboard",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "private": true,
   "description": "Compact Antigravity token throughput and quota widget",
   "license": "MIT",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.1 — 2026-12-20
+
+- Switch primary TPS readouts, model-list TPS, and the TPS chart back to pure model generation speed (`outputTps` / `tpsHistory`) instead of tool- and retry-diluted `workingTps`, while preserving end-to-end phase breakdowns inside Working details.
+- Exclude `ask_question` and `schedule` idle-wait tools from `toolSeconds`, `workingSeconds`, `phaseIntervals`, `liveActivity`, and `liveWorkingSince`, and add `liveTiming.waitingUser` so waiting on user input no longer ticks TPS down or triggers false first-token wait timers.
+
 ## 0.14.0 — 2026-12-09
 
 - Split TPS, chart history, average TTFT, and Last/Avg stats independently by model, thinking effort, and internal `responseModel` ID (merging cumulatively when switching back to a previously used model), display the active internal model ID (e.g. `gemini-4-neon-r`) in the TPS window, and show an interactive per-model TPS list whenever a session uses 2+ models or effort tiers.
