@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.2 — 2026-12-22
+
+- Prefer real server-billed prompt tokens (`inputTokens + cacheReadTokens + cacheWriteTokens` from `lastChat.usage`) over the host's inflated `Math.ceil(byteLen / 3.0)` estimate when computing `Context window` usage, adjusting `tokenBreakdown` proportionally and falling back to the host estimate only when usage is absent or right after `/compact`.
+- Restore live streaming TPS fallback (`liveDecodeTps` / `streamState.liveTps` / `cycleTps`) on the bottom status bar chip, `Last`, and hero readout during active generation before the first request completes, while keeping pure model `outputTps` once requests have completed.
+
 ## 0.14.1 — 2026-12-20
 
 - Switch primary TPS readouts, model-list TPS, and the TPS chart back to pure model generation speed (`outputTps` / `tpsHistory`) instead of tool- and retry-diluted `workingTps`, while preserving end-to-end phase breakdowns inside Working details.
