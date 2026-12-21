@@ -9,7 +9,20 @@ import { SessionHistory, safeMetrics } from '../history.mjs';
 import { MetricsStore } from '../store.mjs';
 
 const id='11111111-1111-1111-1111-111111111111',scope='a'.repeat(64);
-const raw=(used,max=256000,n=1)=>({trajectory:{cascadeId:id,generatorMetadata:Array.from({length:n},(_,i)=>({chatModel:{modelDisplayName:'Model A',usage:{messageId:String(i),inputTokens:'100',responseOutputTokens:'100',apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},streamingDuration:'2s',chatStartMetadata:{contextWindowMetadata:{estimatedTokensUsed:used,maxContextTokens:max,tokenBreakdown:{prompt:'DO NOT SAVE'}}}}}))}});
+const raw=(used,max=256000,n=1,inputTokens=undefined)=>({trajectory:{cascadeId:id,generatorMetadata:Array.from({length:n},(_,i)=>({chatModel:{modelDisplayName:'Model A',usage:{messageId:String(i),...(inputTokens!==undefined?{inputTokens:String(inputTokens)}:{}),responseOutputTokens:'100',apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},streamingDuration:'2s',chatStartMetadata:{contextWindowMetadata:{estimatedTokensUsed:used,maxContextTokens:max,tokenBreakdown:{prompt:'DO NOT SAVE'}}}}}))}});
+
+test('context prefers real server-billed prompt tokens over inflated host estimates',()=>{
+  const inflated={trajectory:{cascadeId:id,steps:[{type:'CORTEX_STEP_TYPE_USER_INPUT'},{type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE'}],generatorMetadata:[{stepIndices:[1],chatModel:{modelDisplayName:'Gemini Neon (High)',usage:{messageId:'m1',inputTokens:'2227',cacheReadTokens:'162026',responseOutputTokens:'615',apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},streamingDuration:'2s',chatStartMetadata:{contextWindowMetadata:{estimatedTokensUsed:787257,maxContextTokens:512000,tokenBreakdown:{totalTokens:787257,groups:[{type:'TOKEN_TYPE_TOOLS',numTokens:10235},{type:'TOKEN_TYPE_SYSTEM_PROMPT',numTokens:3498},{type:'TOKEN_TYPE_CHAT_MESSAGES',numTokens:760783}]}}}}}]}};
+  const res=trajectoryMetrics(inflated);
+  assert.equal(res.context.usedTokens,164253);
+  assert.equal(res.context.maxTokens,512000);
+  assert.equal(res.context.estimated,false);
+  assert.equal(res.context.source,'Antigravity request usage');
+  assert.equal(Math.round(res.context.usedFraction*1000)/10,32.1);
+  assert.equal(res.context.breakdown.totalTokens,164253);
+  assert.equal(res.context.breakdown.items.find(i=>i.key==='chat').tokens,164253-10235-3498);
+  assert.equal(res.context.breakdown.items.find(i=>i.key==='tools').tokens,10235);
+});
 
 test('context is latest request estimate, never accumulated tokens; 0 and over-capacity remain honest',()=>{
   const result=trajectoryMetrics(raw(112000,256000,3));
@@ -66,9 +79,9 @@ test('context refreshes immediately after /compact checkpoint before the next tu
     {type:'CORTEX_STEP_TYPE_USER_INPUT'},
   ];
   const preGen={stepIndices:[1],chatModel:{modelDisplayName:'Gemini 4 Neon (High)',usage:{messageId:'m1',inputTokens:'2300',cacheReadTokens:'500000',responseOutputTokens:'350',apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},streamingDuration:'2s',chatStartMetadata:{startStepIndex:0,checkpointIndex:2,contextWindowMetadata:{estimatedTokensUsed:520507,maxContextTokens:512000,tokenBreakdown:{totalTokens:520507,groups:[{type:'TOKEN_TYPE_SYSTEM_PROMPT',source:'TOKEN_SOURCE_SYSTEM',numTokens:3988},{type:'TOKEN_TYPE_TOOLS',source:'TOKEN_SOURCE_SYSTEM',numTokens:16445},{type:'TOKEN_TYPE_CHAT_MESSAGES',numTokens:500074}]}}}}};
-  // While compaction is still running, keep showing pre-compact context.
+  // While compaction is still running, keep showing pre-compact real prompt context.
   const running=trajectoryMetrics({trajectory:{cascadeId:id,steps:[...baseSteps,{type:'CORTEX_STEP_TYPE_CHECKPOINT',status:'CORTEX_STEP_STATUS_RUNNING',metadata:{startedAt:'2026-11-21T13:52:24Z'}}],generatorMetadata:[preGen]}});
-  assert.equal(running.context.usedTokens,520507);
+  assert.equal(running.context.usedTokens,502300);
   // Once checkpoint completes with modelUsage, refresh immediately to system + summary output tokens.
   const doneWithUsage=trajectoryMetrics({trajectory:{cascadeId:id,steps:[...baseSteps,{type:'CORTEX_STEP_TYPE_CHECKPOINT',status:'CORTEX_STEP_STATUS_DONE',metadata:{startedAt:'2026-11-21T13:52:24Z',completedAt:'2026-11-21T14:03:09Z',modelUsage:{outputTokens:'3949',thinkingOutputTokens:'48',responseOutputTokens:'3901'}},checkpoint:{checkpointIndex:3,includedStepIndexEnd:3,sessionSummary:'x'.repeat(13600)}}],generatorMetadata:[preGen]}});
   assert.equal(doneWithUsage.context.usedTokens,3988+16445+3901);
@@ -79,15 +92,15 @@ test('context refreshes immediately after /compact checkpoint before the next tu
   assert.equal(doneWithSummary.context.usedTokens,3988+16445+Math.ceil(Buffer.byteLength('摘要'.repeat(1000),'utf8')/4));
   // Failed checkpoint must not overwrite pre-compact context.
   const failed=trajectoryMetrics({trajectory:{cascadeId:id,steps:[...baseSteps,{type:'CORTEX_STEP_TYPE_CHECKPOINT',status:'CORTEX_STEP_STATUS_ERROR',metadata:{completedAt:'2026-11-21T14:03:09Z'}}],generatorMetadata:[preGen]}});
-  assert.equal(failed.context.usedTokens,520507);
-  // Once the next turn produces a generatorMetadata after the checkpoint, use its exact host estimate.
+  assert.equal(failed.context.usedTokens,502300);
+  // Once the next turn produces a generatorMetadata after the checkpoint, use its real prompt usage.
   const nextGen={stepIndices:[5],chatModel:{modelDisplayName:'Gemini 4 Neon (High)',usage:{messageId:'m2',inputTokens:'20917',responseOutputTokens:'319',apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},streamingDuration:'1s',chatStartMetadata:{startStepIndex:3,checkpointIndex:3,contextWindowMetadata:{estimatedTokensUsed:27420,maxContextTokens:512000}}}};
   const nextTurn=trajectoryMetrics({trajectory:{cascadeId:id,steps:[...baseSteps,{type:'CORTEX_STEP_TYPE_CHECKPOINT',status:'CORTEX_STEP_STATUS_DONE',metadata:{completedAt:'2026-11-21T14:03:09Z'},checkpoint:{checkpointIndex:3,includedStepIndexEnd:3,sessionSummary:'x'.repeat(13600)}},{type:'CORTEX_STEP_TYPE_USER_INPUT'},{type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE'}],generatorMetadata:[preGen,nextGen]}});
-  assert.equal(nextTurn.context.usedTokens,27420);
+  assert.equal(nextTurn.context.usedTokens,20917);
 });
 
 test('context breakdown normalizes all 7 host token categories, drops private names, and survives post-compact',()=>{
-  const rawGen={stepIndices:[1],chatModel:{modelDisplayName:'Gemini 4',usage:{messageId:'m1',inputTokens:'100',responseOutputTokens:'50',apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},streamingDuration:'1s',chatStartMetadata:{contextWindowMetadata:{estimatedTokensUsed:214523,maxContextTokens:512000,tokenBreakdown:{totalTokens:214523,groups:[
+  const rawGen={stepIndices:[1],chatModel:{modelDisplayName:'Gemini 4',usage:{messageId:'m1',responseOutputTokens:'50',apiProvider:'API_PROVIDER_GOOGLE_GEMINI'},streamingDuration:'1s',chatStartMetadata:{contextWindowMetadata:{estimatedTokensUsed:214523,maxContextTokens:512000,tokenBreakdown:{totalTokens:214523,groups:[
     {type:'TOKEN_TYPE_SYSTEM_PROMPT',name:'PRIVATE_SYS',numTokens:3827},
     {type:'TOKEN_TYPE_MCP_TOOLS',name:'PRIVATE_MCP',numTokens:1258},
     {type:'TOKEN_TYPE_SUBAGENTS',numTokens:2885},

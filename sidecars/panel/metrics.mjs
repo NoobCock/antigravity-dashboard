@@ -208,11 +208,47 @@ function systemBreakdownTokens(generators, lastChat) {
   return found ? sum : null;
 }
 
+function fitBreakdown(raw, targetTotal) {
+  const groups = raw?.groups;
+  if (!Array.isArray(groups) || !groups.length || !(targetTotal > 0)) return raw;
+  const nonChat = groups.filter(g => g && typeof g === 'object' && String(g.type || '') !== 'TOKEN_TYPE_CHAT_MESSAGES');
+  const nonChatSum = nonChat.reduce((s, g) => s + (tokenCount(g.numTokens) ?? 0), 0);
+  if (targetTotal >= nonChatSum) {
+    const chatTokens = targetTotal - nonChatSum;
+    return {
+      totalTokens: targetTotal,
+      groups: [...nonChat, ...(chatTokens > 0 ? [{ type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: chatTokens }] : [])],
+    };
+  }
+  const all = groups.filter(g => g && typeof g === 'object' && (tokenCount(g.numTokens) ?? 0) > 0);
+  const allSum = all.reduce((s, g) => s + (tokenCount(g.numTokens) ?? 0), 0);
+  if (!(allSum > 0)) return null;
+  const ratio = targetTotal / allSum;
+  return {
+    totalTokens: targetTotal,
+    groups: all.map(g => ({ ...g, numTokens: Math.max(1, Math.round(tokenCount(g.numTokens) * ratio)) })).filter(g => g.numTokens > 0),
+  };
+}
+
 function latestContext(steps, generators, lastGen, lastChat) {
   const rawMeta = lastChat?.chatStartMetadata?.contextWindowMetadata;
   const model = lastChat?.modelDisplayName || lastChat?.responseModel || String(lastChat?.model || '');
   const rawBreakdown = latestBreakdown(generators, lastChat);
-  const baseContext = contextMetrics(rawMeta, { model, sampledAt: lastChat?.chatStartMetadata?.createdAt, breakdown: rawBreakdown });
+  const usagePrompt = rawMeta && lastChat?.usage ? (requestCacheMetrics(lastChat.usage)?.inputTokens ?? null) : null;
+  const baseUsed = usagePrompt !== null && usagePrompt > 0 ? usagePrompt : tokenCount(rawMeta?.estimatedTokensUsed);
+  const baseBreakdown = usagePrompt !== null && usagePrompt > 0 ? fitBreakdown(rawBreakdown, usagePrompt) : rawBreakdown;
+  const baseContext = rawMeta
+    ? contextMetrics(
+      { estimatedTokensUsed: baseUsed, maxContextTokens: rawMeta.maxContextTokens },
+      {
+        model,
+        sampledAt: lastChat?.chatStartMetadata?.createdAt,
+        breakdown: baseBreakdown,
+        estimated: !(usagePrompt !== null && usagePrompt > 0),
+        source: usagePrompt !== null && usagePrompt > 0 ? 'Antigravity request usage' : 'Antigravity context window metadata',
+      },
+    )
+    : null;
   if (!rawMeta || !Array.isArray(steps) || !steps.length) return baseContext;
 
   let cpIndex = -1;
@@ -248,7 +284,7 @@ function latestContext(steps, generators, lastGen, lastChat) {
   const summaryTokens = checkpointSummaryTokens(cpStep);
   if (sysTokens === null && summaryTokens === null) return null;
   const combined = (sysTokens ?? 0) + (summaryTokens ?? 0);
-  const preUsed = tokenCount(rawMeta.estimatedTokensUsed);
+  const preUsed = baseUsed;
   const usedTokens = preUsed !== null ? Math.min(preUsed, combined) : combined;
   const compactGroups = [
     ...(sysGroups || []),

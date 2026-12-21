@@ -43,7 +43,7 @@ export function normalizeBreakdown(raw) {
   return { totalTokens, items };
 }
 
-export function contextMetrics(metadata, { model = null, sampledAt = null, breakdown = undefined } = {}) {
+export function contextMetrics(metadata, { model = null, sampledAt = null, breakdown = undefined, estimated = true, source = 'Antigravity context window metadata' } = {}) {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
   const usedTokens=count(metadata.estimatedTokensUsed), rawMax=count(metadata.maxContextTokens);
   const maxTokens=rawMax > 0 ? rawMax : null;
@@ -55,7 +55,8 @@ export function contextMetrics(metadata, { model = null, sampledAt = null, break
     remainingFraction:maxTokens === null ? null : Math.max(0,1-usedTokens/maxTokens),
     model:typeof model === 'string' ? model.slice(0,256) : null,
     sampledAt:typeof sampledAt === 'string' && Number.isFinite(Date.parse(sampledAt)) ? new Date(sampledAt).toISOString() : null,
-    source:'Antigravity context window metadata', estimated:true,
+    source:typeof source === 'string' && source.trim() ? source.slice(0,128) : 'Antigravity context window metadata',
+    estimated:estimated !== false,
     ...(parsedBreakdown ? { breakdown: parsedBreakdown } : {}),
   };
 }

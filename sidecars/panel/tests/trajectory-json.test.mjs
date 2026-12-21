@@ -43,7 +43,7 @@ test('checkpoint summary is projected to UTF-8 byte length without retaining tex
   {type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',status:'CORTEX_STEP_STATUS_DONE',metadata:{modelUsage:{outputTokens:'999'}},plannerResponse:{response:'ok'}},
   {type:'CORTEX_STEP_TYPE_USER_INPUT',status:'CORTEX_STEP_STATUS_DONE',userInput:{text:'/compact'}},
   {type:'CORTEX_STEP_TYPE_CHECKPOINT',status:'CORTEX_STEP_STATUS_DONE',metadata:{completedAt:'2026-11-21T14:03:09Z'},checkpoint:{checkpointIndex:3,includedStepIndexEnd:3,sessionSummary:summaryText}},
- ],generatorMetadata:[{stepIndices:[1],chatModel:{modelDisplayName:'Gemini',usage:{inputTokens:'100',outputTokens:'200',responseOutputTokens:'200',apiProvider:'API_PROVIDER_GOOGLE_GEMINI',responseId:'r1'},streamingDuration:'2s',
+ ],generatorMetadata:[{stepIndices:[1],chatModel:{modelDisplayName:'Gemini',usage:{inputTokens:'100000',outputTokens:'200',responseOutputTokens:'200',apiProvider:'API_PROVIDER_GOOGLE_GEMINI',responseId:'r1'},streamingDuration:'2s',
   chatStartMetadata:{startStepIndex:0,checkpointIndex:2,contextWindowMetadata:{estimatedTokensUsed:100000,maxContextTokens:256000,tokenBreakdown:{totalTokens:100000,groups:[{name:'PRIVATE GROUP',type:'TOKEN_TYPE_SYSTEM_PROMPT',source:'TOKEN_SOURCE_SYSTEM',numTokens:5000,children:[{name:'PRIVATE CHILD',numTokens:5000}]},{name:'Chat Messages',type:'TOKEN_TYPE_CHAT_MESSAGES',numTokens:95000}]}}}}}]},numTotalSteps:4,numTotalGeneratorMetadata:1,status:'CASCADE_RUN_STATUS_IDLE'};
  const wire=JSON.stringify(compacted);
  const oneChar=project(wire,1),chunked=project(wire,37);

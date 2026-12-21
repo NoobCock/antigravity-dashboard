@@ -2818,9 +2818,12 @@ module.exports = function installAgPulseInlineWidget() {
     const avg=effectiveAvgTps(speed);
     const latest=effectiveLatestTps(speed);
     const waitingTtft=ttftState.phase==='waiting';
+    const generating=Boolean(speed&&isModelActivelyGenerating(speed));
+    const liveDecode=generating&&typeof streamState.liveDecodeTps==='number'&&Number.isFinite(streamState.liveDecodeTps)?streamState.liveDecodeTps:null;
+    const liveCycle=generating&&typeof streamState.liveTps==='number'&&Number.isFinite(streamState.liveTps)?streamState.liveTps:null;
+    const activeLive=liveDecode??liveCycle??(generating&&speed?.liveStream?.hasFirstToken?liveWorkingMetrics(speed,now).cycleTps:null);
     const liveSession=avg;
-    const sessionVal=liveSession??latest;
-    const activeDecode=speed&&isModelActivelyGenerating(speed)&&typeof streamState.liveDecodeTps==='number'&&Number.isFinite(streamState.liveDecodeTps)?streamState.liveDecodeTps:null;
+    const sessionVal=liveSession??latest??activeLive;
     const tpsText=rate(sessionVal);
     const waitSec=waitingTtft?Math.max(0,(now-ttftState.waitStartMs)/1000):0;
     const chipDisplay=waitingTtft?String(Math.floor(waitSec)):tpsText;
@@ -2845,7 +2848,7 @@ module.exports = function installAgPulseInlineWidget() {
     renderSpeedOdometer(chipDisplay,true);
     const view=resolveSpeedModelView(speed);
     const cardAvg=view.isViewingActive?liveSession:effectiveAvgTps(view.item);
-    const cardLatest=view.isViewingActive?(activeDecode!==null?activeDecode:latest):effectiveLatestTps(view.item);
+    const cardLatest=view.isViewingActive?(activeLive!==null?activeLive:latest):effectiveLatestTps(view.item);
     const cardHeroVal=cardAvg??cardLatest;
     text('speed-hero-tps',rate(cardHeroVal));
     text('mini-speed-tps',typeof sessionVal==='number'&&Number.isFinite(sessionVal)?`${tpsText} tok/s`:'—');

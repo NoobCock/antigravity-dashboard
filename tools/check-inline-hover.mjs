@@ -1003,6 +1003,28 @@ try{
       },
     },
   });
+  await check('first turn actively streaming thinking shows live TPS on chip instead of dash',async page=>{
+    await page.clock.runFor(1500);
+    const chipTxt=await host(page).locator('#tps').textContent();
+    assert.ok(parseFloat(chipTxt)>20,`First-turn streaming thinking must display live TPS instead of dash: got ${chipTxt}`);
+    await chip(page,'speed').click();
+    await card(page,'speed').waitFor();
+    const heroTxt=await host(page).locator('#speed-hero-tps').textContent();
+    assert.ok(parseFloat(heroTxt)>20,`Hero TPS must display live TPS on first turn: got ${heroTxt}`);
+  },{
+    initialMetrics:{
+      connection:'live',groups:[],
+      speed:{
+        conversationId:conversation,rounds:1,steps:2,requests:0,measuredRequests:0,
+        tps:null,outputTps:null,latestOutputTps:null,workingTps:null,latestWorkingTps:null,
+        workingSeconds:0,modelSeconds:0,toolSeconds:0,ttftSeconds:null,latestTtftSeconds:null,
+        counts:{output:0,responseOutput:0,thinkingOutput:0},cache:null,context:null,
+        liveTiming:{isRunning:true,activeModelStartedAt:new Date(Date.now()-12000).toISOString(),activeToolStartedAt:null,waitingFirstToken:false,firstTokenWaitStartedAt:null,waitingRequestKey:null,liveWorkingSince:new Date(Date.now()-10000).toISOString()},
+        liveActivity:{stage:'thinking',startedAt:new Date(Date.now()-10000).toISOString(),waitSince:null,retryAttempts:0,activeToolCount:0,streamBytes:3700},
+        liveStream:{stepIndex:1,startedAt:new Date(Date.now()-10000).toISOString(),bytes:3700,hasFirstToken:true,firstTokenSeconds:2},
+      },
+    },
+  });
   await check('detachment with native browser timers has no popover exception',async page=>{
     // Same reproducer that failed on PR c8a26a4, without a mocked clock.
     await chip(page,'speed').hover();await page.evaluate(()=>document.querySelector('.rounded-composer').remove());
