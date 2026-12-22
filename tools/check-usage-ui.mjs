@@ -168,6 +168,21 @@ try{
  const stackedRipples=await page.evaluate(async()=>{const v=document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('usage-dashboard').firstElementChild.shadowRoot;const heat=v.getElementById('heat');v.querySelector('#heat button[data-from="2026-10-03"]').click();await new Promise(r=>requestAnimationFrame(r));v.querySelector('#heat button[data-from="2026-10-10"]').click();const rings=v.querySelectorAll('.heat-ripple-ring').length;const stackedCells=[...heat.children].filter(b=>b.getAnimations().filter(a=>a.effect?.composite==='add').length>=2).length;return {rings,stackedCells};});
  assert.ok(stackedRipples.rings>=2,'Rapid heatmap clicks stack multiple simultaneous ripple rings');
  assert.ok(stackedRipples.stackedCells>=20,'Rapid heatmap clicks stack additive ripple waves on overlapping cells');
+ // Clicking the rightmost heatmap cell must not widen #heat-wrap or spawn a horizontal scrollbar.
+ const edgeRippleOverflow=await page.evaluate(async()=>{
+  const v=document.getElementById('ag-pulse-status-bar').shadowRoot.getElementById('usage-dashboard').firstElementChild.shadowRoot;
+  const wrap=v.getElementById('heat-wrap'),heat=v.getElementById('heat');
+  const btns=[...heat.querySelectorAll('button:not(:disabled)')];
+  const rightmost=btns.reduce((a,b)=>b.getBoundingClientRect().right>a.getBoundingClientRect().right?b:a,btns[0]);
+  rightmost.click();
+  let maxOverflow=wrap.scrollWidth-wrap.clientWidth;
+  for(const t of [60,160,300]){
+   await new Promise(r=>setTimeout(r,t===60?60:t===160?100:140));
+   maxOverflow=Math.max(maxOverflow,wrap.scrollWidth-wrap.clientWidth);
+  }
+  return {maxOverflow,clientW:wrap.clientWidth,scrollW:wrap.scrollWidth};
+ });
+ assert.equal(edgeRippleOverflow.maxOverflow,0,`Rightmost heatmap ripple must not trigger horizontal overflow: ${JSON.stringify(edgeRippleOverflow)}`);
  // Hovering a project stacked share bar under the heatmap shows proportional per-model colored segments and highlights the hovered model in the floating tooltip.
  const segCount=await page.locator('#selection-projects .sel-proj-bar-fill .proj-seg').count();
  assert.ok(segCount>=2,'Day project bar renders proportional multi-model segments');
