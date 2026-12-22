@@ -258,6 +258,30 @@ function evalSchedule(entry, atMs) {
   return typeof entry.price === 'number' && Number.isFinite(entry.price) ? entry.price : null;
 }
 
+function parsePricingRows(section) {
+  const stdTag = section.match(/\{%\s*tab\s+title="Standard"\s*%\}([\s\S]*?)\{%\s*\/tab\s*%\}/)?.[1];
+  const tableTag = (stdTag || section).match(/\{%\s*table\s*%\}([\s\S]*?)\{%\s*\/table\s*%\}/)?.[1];
+  if (tableTag) {
+    return tableTag.split(/\n\s*---\s*\n/).map(row =>
+      ('\n' + row).split(/\n[ \t]*\*[ \t]+/).slice(1).map(c => c.replace(/\s+/g, ' ').trim())
+    );
+  }
+  const htmlTable = section.match(/(?:^|\n)Standard\s*\n+<table[^>]*>([\s\S]*?)<\/table>/i)?.[1]
+    || section.match(/<table[^>]*>([\s\S]*?)<\/table>/i)?.[1];
+  if (!htmlTable) return [];
+  const decode = s => s
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return [...htmlTable.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map(m =>
+    [...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c => decode(c[1]))
+  );
+}
+
 export function parseGooglePricingMarkdown(markdown) {
   if (typeof markdown !== 'string' || !markdown.includes('## Gemini')) return {};
   const models = {};
@@ -265,16 +289,12 @@ export function parseGooglePricingMarkdown(markdown) {
   for (const section of sections) {
     const head = section.split('\n')[0] || '';
     if (!/^##\s+Gemini/i.test(head)) continue;
-    const rawTitle = head.replace(/^##\s+/, '').replace(/\s*\{%.*?%\}/g, '').replace(/[^\x20-\x7e]/g, '').trim();
+    const rawTitle = head.replace(/^##\s+/, '').replace(/\s*\{(?:%.*?%|#[^}]+)\}/g, '').replace(/[^\x20-\x7e]/g, '').trim();
     if (!rawTitle || NON_CHAT_RE.test(rawTitle)) continue;
     const id = section.match(/`([a-z0-9._-]+)`/i)?.[1] || null;
     if (id && NON_CHAT_RE.test(id)) continue;
-    const std = section.match(/\{%\s*tab\s+title="Standard"\s*%\}([\s\S]*?)\{%\s*\/tab\s*%\}/)?.[1] || section;
-    const table = std.match(/\{%\s*table\s*%\}([\s\S]*?)\{%\s*\/table\s*%\}/)?.[1] || '';
-    if (!table) continue;
-    const rows = table.split(/\n\s*---\s*\n/).map(row =>
-      ('\n' + row).split(/\n[ \t]*\*[ \t]+/).slice(1).map(c => c.replace(/\s+/g, ' ').trim())
-    );
+    const rows = parsePricingRows(section);
+    if (!rows.length) continue;
     const findCell = re => {
       const row = rows.find(cols => cols[0] && re.test(cols[0]));
       return row && row.length >= 2 ? row[row.length - 1] : null;
@@ -385,6 +405,7 @@ export function resolveModelPricing(model, atMs = Date.now(), options = null) {
     );
     if (!preserveHistoricalTier) {
       base = evaluateLiveEntry(liveEntry, timestamp);
+      if (base && matchedRule) base.canonical = matchedRule.canonical;
     }
   }
   if (!base && matchedRule) {

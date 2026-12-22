@@ -312,6 +312,53 @@ test('parseGooglePricingMarkdown and PricingStore parse live Google schedules, f
   await assert.rejects(() => reloaded.setOverride('Gemini 4 Argon', { input: -1, cacheRead: 0, output: 1 }));
   await reloaded.clearOverride('Gemini 4 Argon');
   assert.equal(resolveModelPricing('Gemini 4 Argon', Date.UTC(2026, 10, 20), await reloaded.options()).source, 'live-google');
+
+  // New plain Markdown + HTML table format (2026-12 Google pricing.md.txt migration)
+  const htmlMd = `
+## Gemini Carbon {#gemini-4-carbon}
+
+*[\`gemini-4-carbon\`](/docs/models/gemini-4-carbon)*
+
+Standard
+
+<table>
+<thead><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr></thead>
+<tbody>
+<tr><th>Input price</th><th>Not available</th><th>$4.00</th></tr>
+<tr><td>Output price (including thinking tokens)</td><td>Not available</td><td>$20.00</td></tr>
+<tr><td>Context caching price</td><td>Not available</td><td>$0.20 Implicit caching only.</td></tr>
+</tbody>
+</table>
+
+## Gemini Helium {#gemini-helium}
+
+*[\`gemini-helium\`](/docs/models/gemini-helium)*
+
+Standard
+
+<table>
+<tbody>
+<tr><th>Input price</th><th>Not available</th><th>$1.50</th></tr>
+<tr><td>Output price (including thinking tokens)</td><td>Not available</td><td>$7.50</td></tr>
+<tr><td>Context caching price</td><td>Not available</td><td>$0.075</td></tr>
+</tbody>
+</table>
+`;
+  const htmlParsed = parseGooglePricingMarkdown(htmlMd);
+  assert.deepEqual(
+    { c: htmlParsed['Gemini Carbon']?.id, ci: htmlParsed['Gemini Carbon']?.input.price, co: htmlParsed['Gemini Carbon']?.output.price, cc: htmlParsed['Gemini Carbon']?.cacheRead.price },
+    { c: 'gemini-4-carbon', ci: 4, co: 20, cc: 0.2 },
+  );
+  assert.deepEqual(
+    { h: htmlParsed['Gemini Helium']?.id, hi: htmlParsed['Gemini Helium']?.input.price, ho: htmlParsed['Gemini Helium']?.output.price, hc: htmlParsed['Gemini Helium']?.cacheRead.price },
+    { h: 'gemini-helium', hi: 1.5, ho: 7.5, hc: 0.075 },
+  );
+  const carbonResolved = resolveModelPricing('Gemini 4 Carbon (High)', Date.UTC(2026, 11, 22), { liveModels: htmlParsed });
+  assert.equal(carbonResolved.source, 'live-google');
+  assert.equal(carbonResolved.canonical, 'Gemini 4 Carbon');
+  assert.equal(carbonResolved.input, 4);
+  assert.equal(carbonResolved.output, 20);
+  assert.equal(carbonResolved.cacheRead, 0.2);
 });
 
 test('QuotaEstimator exposes windowStartAt and computes checkpoint-based incremental delta calibration', async t => {
