@@ -120,7 +120,11 @@ test('usage summary computes equivalent API USD cost per period and respects cus
 test('smart model merging canonicalizes known and future model variants and populates modelAliases',async t=>{
  const flashVariants=['gemini-3.8-flash-control','Gemini 3.8 Flash (High)','gemini-3.8-flash','gemini-3.8-flash-n','Gemini 3.8 Flash (Low)','gemini-3.8-flash-tiered'];
  for(const v of flashVariants)assert.equal(canonicalModelName(v),'Gemini 3.8 Flash');
- for(const v of ['Gemini 4 Argon (High)','Gemini 4 Argon (Medium)','gemini-4-argon-trial','Orchestrator (Argon)'])assert.equal(canonicalModelName(v),'Gemini 4 Argon');
+ for(const v of ['Gemini 4 Argon (High)','Gemini 4 Argon (Medium)','Gemini Argon (High)','gemini-4-argon-trial','Orchestrator (Argon)'])assert.equal(canonicalModelName(v),'Gemini Argon');
+ for(const v of ['Gemini 4 Neon (High)','Gemini 4 Neon (XHigh)','Gemini Neon (High)','Gemini Neon (XHigh)','Orchestrator (Neon)'])assert.equal(canonicalModelName(v),'Gemini Neon');
+ for(const v of ['Gemini 4 Carbon (High)','Gemini Carbon (Medium)','Orchestrator (Carbon)'])assert.equal(canonicalModelName(v),'Gemini Carbon');
+ for(const v of ['Gemini 4 Hydrogen (XHigh)','Gemini Hydrogen (High)','Gemini 4 Hydrogen (Orchestrator)'])assert.equal(canonicalModelName(v),'Gemini Hydrogen');
+ for(const v of ['Gemini 4 Helium (High)','Gemini Helium (High)','Gemini Helium (XHigh)'])assert.equal(canonicalModelName(v),'Gemini Helium');
  for(const v of ['Claude Sonnet 5.5 (Medium)','claude-sonnet-5-5-high','claude-sonnet-5-5-medium'])assert.equal(canonicalModelName(v),'Claude Sonnet 5.5');
  // Unlisted future model variants still collapse together cleanly
  assert.equal(canonicalModelName('gemini-5-nova-control'),'Gemini 5 Nova');
@@ -130,16 +134,20 @@ test('smart model merging canonicalizes known and future model variants and popu
  const ledger=await fixture(t);
  await ledger.ingest(account,id,raw({model:'gemini-3.8-flash-control',start:'2026-10-11T02:00:00Z',usage:{responseId:'m1',inputTokens:'1000000',cacheReadTokens:'0',cacheWriteTokens:'0',outputTokens:'0'}}));
  await ledger.ingest(account,other,raw({model:'Gemini 3.8 Flash (High)',start:'2026-10-11T03:00:00Z',usage:{responseId:'m2',inputTokens:'1000000',cacheReadTokens:'0',cacheWriteTokens:'0',outputTokens:'0'}}));
+ await ledger.ingest(account,id,raw({model:'Gemini 4 Neon (High)',start:'2026-10-11T04:00:00Z',usage:{responseId:'m3',inputTokens:'1000000',cacheReadTokens:'0',cacheWriteTokens:'0',outputTokens:'0'}}));
+ await ledger.ingest(account,other,raw({model:'Gemini Neon (High)',start:'2026-10-11T05:00:00Z',usage:{responseId:'m4',inputTokens:'1000000',cacheReadTokens:'0',cacheWriteTokens:'0',outputTokens:'0'}}));
  const summary=await ledger.summary(account,Date.parse('2026-10-11T08:00:00Z'));
  assert.equal(summary.modelAliases['gemini-3.8-flash-control'],'Gemini 3.8 Flash');
  assert.equal(summary.modelAliases['Gemini 3.8 Flash (High)'],'Gemini 3.8 Flash');
+ assert.equal(summary.modelAliases['Gemini 4 Neon (High)'],'Gemini Neon');
+ assert.equal(summary.modelAliases['Gemini Neon (High)'],'Gemini Neon');
  assert.equal(summary.modelTiers['gemini-3.8-flash-control'],'default');
  assert.equal(summary.modelTiers['Gemini 3.8 Flash (High)'],'high');
  assert.equal(modelEffortTier('Gemini 4 Hydrogen (XHigh)'),'xhigh');
  assert.equal(modelEffortTier('Orchestrator (Argon)'),'orchestrator');
  assert.equal(modelEffortTier('claude-sonnet-5-5-medium'),'medium');
  assert.equal(modelEffortTier('Gemini 3.8 Flash (Low)'),'low');
- assert.equal(summary.todayCostUsd,1.5);
+ assert.equal(summary.todayCostUsd,7.5);
 });
 
 test('per-project extraction, proto decoding, metadata backfill, and date-scoped aggregation preserve privacy',async t=>{

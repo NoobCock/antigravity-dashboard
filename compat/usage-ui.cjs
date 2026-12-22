@@ -438,9 +438,11 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
   const modelName=model=>model.replace(/-n$/,'').replace(/^gemini-/i,'Gemini ').replace(/^claude-/i,'Claude ').replace(/^gpt-/i,'GPT ').replace(/-/g,' ');
   const fallbackCanonical=raw=>{
     let s=String(raw||'').trim();
+    const orch=/^orchestrator\s*\(\s*(neon|carbon|argon|hydrogen|helium)\s*\)$/i.exec(s);
+    if(orch)return 'Gemini '+orch[1][0].toUpperCase()+orch[1].slice(1).toLowerCase();
     s=s.replace(/\s*\((?:low|medium|high|xhigh|max|min|minimal|thinking|orchestrator|control|trial|tiered|preview|default|fast)\)\s*$/ig,'').trim();
     s=s.replace(/(?:[\s_-]+(?:n|control|trial|tiered|preview|latest|default|low|medium|high|xhigh|thinking))+$/ig,'').trim()||s;
-    return modelName(s);
+    return modelName(s).replace(/^Gemini\s+4\s+(Neon|Carbon|Argon|Hydrogen|Helium)\b/i,(_,e)=>'Gemini '+e[0].toUpperCase()+e.slice(1).toLowerCase());
   };
   const fallbackTier=raw=>{
     const s=String(raw||'').trim();
@@ -2756,7 +2758,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,hostLabe
     estModelSelect.setAttribute('aria-label',w('选择测算模型','Select model'));
     estModelSelect.hidden=estBasis!=='single'||!group.models.length;
     const mixParts=recentTotalTok>0
-      ?group.models.filter(m=>m.recentTokens>0).sort((a,b)=>b.recentTokens-a.recentTokens).slice(0,3).map(m=>`${m.model.replace(/^Gemini 4 |^Claude /,'')} ${(m.recentTokens/recentTotalTok*100).toFixed(0)}%`)
+      ?group.models.filter(m=>m.recentTokens>0).sort((a,b)=>b.recentTokens-a.recentTokens).slice(0,3).map(m=>`${m.model.replace(/^Gemini (?:4 )?(?=[A-Z][a-z]+$)|^Claude /,'')} ${(m.recentTokens/recentTotalTok*100).toFixed(0)}%`)
       :[];
     estMixHint.hidden=estBasis!=='mix'||!mixParts.length;
     if(mixParts.length){estMixHint.replaceChildren(...mixParts.map(p=>node('span','mix-chip',p)));estMixHint.title=group.models.filter(m=>m.recentTokens>0).sort((a,b)=>b.recentTokens-a.recentTokens).map(m=>`${m.model}: ${(m.recentTokens/recentTotalTok*100).toFixed(1)}%`).join('\n');}

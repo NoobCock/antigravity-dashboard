@@ -17,18 +17,36 @@ test('pricing resolves published Gemini 4, Gemini 3.8, Claude 5.5/4.6, GPT-OSS a
   const jan2027 = Date.UTC(2027, 0, 5);
 
   const neon = resolveModelPricing('Gemini 4 Neon (XHigh)', nov2026);
-  assert.equal(neon.canonical, 'Gemini 4 Neon');
+  assert.equal(neon.canonical, 'Gemini Neon');
   assert.equal(neon.input, 3.0);
   assert.equal(neon.cacheRead, 0.15);
   assert.equal(neon.output, 15.0);
+  assert.equal(neon.quotaWeight, 0.5);
   assert.equal(neon.exact, true);
+
+  // Unversioned display names from newer Antigravity resolve identically to Gemini 4 *
+  const neonUnver = resolveModelPricing('Gemini Neon (High)', nov2026);
+  assert.equal(neonUnver.canonical, 'Gemini Neon');
+  assert.equal(neonUnver.input, 3.0);
+  assert.equal(neonUnver.quotaWeight, 0.5);
+  assert.equal(neonUnver.exact, true);
+
+  const hydroUnver = resolveModelPricing('Gemini Hydrogen (High)', nov2026);
+  assert.equal(hydroUnver.canonical, 'Gemini Hydrogen');
+  assert.equal(hydroUnver.input, 1.5);
+  assert.equal(hydroUnver.quotaWeight, 0.5);
+
+  const heliumUnver = resolveModelPricing('Gemini Helium (High)', nov2026);
+  assert.equal(heliumUnver.canonical, 'Gemini Helium');
+  assert.equal(heliumUnver.input, 1.5);
+  assert.equal(heliumUnver.output, 7.5);
 
   const argonNov = resolveModelPricing('Gemini 4 Argon (Medium)', nov2026);
   const argonDec = resolveModelPricing('Orchestrator (Argon)', dec2026);
-  assert.equal(argonNov.canonical, 'Gemini 4 Argon');
+  assert.equal(argonNov.canonical, 'Gemini Argon');
   assert.equal(argonNov.input, 2.0);
   assert.equal(argonNov.output, 10.0);
-  assert.equal(argonDec.canonical, 'Gemini 4 Argon');
+  assert.equal(argonDec.canonical, 'Gemini Argon');
   assert.equal(argonDec.input, 4.0);
   assert.equal(argonDec.output, 20.0);
 
@@ -120,7 +138,7 @@ test('QuotaEstimator calibrates equivalent API quota and reverse-projects remain
   const result = await estimator.estimate({ scope: acct, groups, records, activeModel: 'Gemini 4 Neon (XHigh)', now });
   const g = result.groups[0];
   assert.equal(g.id, 'gemini');
-  assert.equal(g.activeModel, 'Gemini 4 Neon');
+  assert.equal(g.activeModel, 'Gemini Neon');
 
   const w5 = g.windows['5h'];
   assert.equal(w5.calibrated, true);
@@ -143,10 +161,10 @@ test('QuotaEstimator calibrates equivalent API quota and reverse-projects remain
   assert.ok(ww.estimatedRemainingTokens > 0);
 
   // Per-model table includes active Neon first, plus Argon, Hydrogen, Flash
-  assert.equal(g.models[0].model, 'Gemini 4 Neon');
+  assert.equal(g.models[0].model, 'Gemini Neon');
   assert.equal(g.models[0].active, true);
-  assert.ok(g.models.some(m => m.model === 'Gemini 4 Argon'));
-  assert.ok(g.models.some(m => m.model === 'Gemini 4 Hydrogen'));
+  assert.ok(g.models.some(m => m.model === 'Gemini Argon'));
+  assert.ok(g.models.some(m => m.model === 'Gemini Hydrogen'));
 
   // Wait for disk persistence, then simulate a fresh 5h window reset (remaining = 1.0, 0 requests in new window)
   await estimator.writeQueue;
@@ -355,10 +373,15 @@ Standard
   );
   const carbonResolved = resolveModelPricing('Gemini 4 Carbon (High)', Date.UTC(2026, 11, 22), { liveModels: htmlParsed });
   assert.equal(carbonResolved.source, 'live-google');
-  assert.equal(carbonResolved.canonical, 'Gemini 4 Carbon');
+  assert.equal(carbonResolved.canonical, 'Gemini Carbon');
   assert.equal(carbonResolved.input, 4);
   assert.equal(carbonResolved.output, 20);
   assert.equal(carbonResolved.cacheRead, 0.2);
+
+  const carbonNewResolved = resolveModelPricing('Gemini Carbon (Medium)', Date.UTC(2026, 11, 22), { liveModels: htmlParsed });
+  assert.equal(carbonNewResolved.source, 'live-google');
+  assert.equal(carbonNewResolved.canonical, 'Gemini Carbon');
+  assert.equal(carbonNewResolved.input, 4);
 });
 
 test('QuotaEstimator exposes windowStartAt and computes checkpoint-based incremental delta calibration', async t => {
@@ -603,9 +626,9 @@ test('multi-model Ultra 5x switches between Hydrogen/Neon and Carbon keep baseli
   assert.ok(Math.abs(ww2.totalQuotaUsd - 200) < 0.5, `Phase 2 expected ~$200, got ${ww2.totalQuotaUsd}`);
   assert.ok(Math.abs(ww2.delta.totalQuotaUsd - 200) < 0.5, `Delta expected ~$200, got ${ww2.delta.totalQuotaUsd}`);
 
-  const mCarbon = est2.groups[0].models.find(m => m.model === 'Gemini 4 Carbon');
-  const mNeon = est2.groups[0].models.find(m => m.model === 'Gemini 4 Neon');
-  const mHydro = est2.groups[0].models.find(m => m.model === 'Gemini 4 Hydrogen');
+  const mCarbon = est2.groups[0].models.find(m => m.model === 'Gemini Carbon');
+  const mNeon = est2.groups[0].models.find(m => m.model === 'Gemini Neon');
+  const mHydro = est2.groups[0].models.find(m => m.model === 'Gemini Hydrogen');
   assert.ok(mHydro.remainingWeeklyTokens > mNeon.remainingWeeklyTokens);
   assert.ok(mNeon.remainingWeeklyTokens > mCarbon.remainingWeeklyTokens);
   await estimator.writeQueue;

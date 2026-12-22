@@ -14,37 +14,50 @@ const JAN_2027 = Date.UTC(2027, 0, 1);
 const FUTURE_RATE_PROBE_MS = Date.UTC(2030, 0, 1);
 
 const RULES = [
-  // Gemini 4 family — Neon & Hydrogen burn 0.5x base quota pool per public API dollar
+  // Gemini 4 / element family (Antigravity dropped the "4" display prefix) —
+  // Neon & Hydrogen burn 0.5x base quota pool per public API dollar
   {
-    match: /gemini[\s_-]*4[\s_-]*neon|orchestrator\s*\(\s*neon\s*\)/i,
+    match: /gemini(?:[\s_-]*4)?[\s_-]*neon|orchestrator\s*\(\s*neon\s*\)/i,
     family: 'gemini',
-    canonical: 'Gemini 4 Neon',
+    canonical: 'Gemini Neon',
+    aliases: ['Gemini 4 Neon'],
     quotaWeight: 0.5,
     rate: () => ({ input: 3.0, output: 15.0, cacheRead: 0.15, cacheWrite: 0 }),
   },
   {
-    match: /gemini[\s_-]*4[\s_-]*carbon|orchestrator\s*\(\s*carbon\s*\)/i,
+    match: /gemini(?:[\s_-]*4)?[\s_-]*carbon|orchestrator\s*\(\s*carbon\s*\)/i,
     family: 'gemini',
-    canonical: 'Gemini 4 Carbon',
+    canonical: 'Gemini Carbon',
+    aliases: ['Gemini 4 Carbon'],
     quotaWeight: 1,
     rate: at => (at < DEC_2026
       ? { input: 2.0, output: 10.0, cacheRead: 0.1, cacheWrite: 0 }
       : { input: 4.0, output: 20.0, cacheRead: 0.2, cacheWrite: 0 }),
   },
   {
-    match: /gemini[\s_-]*4[\s_-]*argon|orchestrator\s*\(\s*argon\s*\)/i,
+    match: /gemini(?:[\s_-]*4)?[\s_-]*argon|orchestrator\s*\(\s*argon\s*\)/i,
     family: 'gemini',
-    canonical: 'Gemini 4 Argon',
+    canonical: 'Gemini Argon',
+    aliases: ['Gemini 4 Argon'],
     quotaWeight: 1,
     rate: at => (at < DEC_2026
       ? { input: 2.0, output: 10.0, cacheRead: 0.1, cacheWrite: 0 }
       : { input: 4.0, output: 20.0, cacheRead: 0.2, cacheWrite: 0 }),
   },
   {
-    match: /gemini[\s_-]*4[\s_-]*hydrogen|orchestrator\s*\(\s*hydrogen\s*\)/i,
+    match: /gemini(?:[\s_-]*4)?[\s_-]*hydrogen|orchestrator\s*\(\s*hydrogen\s*\)/i,
     family: 'gemini',
-    canonical: 'Gemini 4 Hydrogen',
+    canonical: 'Gemini Hydrogen',
+    aliases: ['Gemini 4 Hydrogen'],
     quotaWeight: 0.5,
+    rate: () => ({ input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 }),
+  },
+  {
+    match: /gemini(?:[\s_-]*4)?[\s_-]*helium|orchestrator\s*\(\s*helium\s*\)/i,
+    family: 'gemini',
+    canonical: 'Gemini Helium',
+    aliases: ['Gemini 4 Helium'],
+    quotaWeight: 1,
     rate: () => ({ input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 }),
   },
   // Gemini 3.x family
@@ -320,20 +333,26 @@ function findLiveEntry(text, liveModels) {
   if (!liveModels || typeof liveModels !== 'object') return null;
   if (liveModels[text]) return liveModels[text];
   const norm = normalizeKey(text);
+  const noVerNorm = norm.replace(/^gemini 4 (?=[a-z])/, 'gemini ');
   const orchMatch = text.match(/^orchestrator\s*\(\s*([^)]+)\s*\)$/i);
-  const orchKey = orchMatch ? normalizeKey('gemini 4 ' + orchMatch[1]) : null;
+  const queryKeys = [norm];
+  if (noVerNorm !== norm) queryKeys.push(noVerNorm);
+  if (orchMatch) {
+    queryKeys.push(normalizeKey('gemini ' + orchMatch[1]), normalizeKey('gemini 4 ' + orchMatch[1]));
+  }
   const candidates = [];
   for (const entry of Object.values(liveModels)) {
     if (!entry?.canonical) continue;
     const cNorm = normalizeKey(entry.canonical);
     const idNorm = entry.id ? normalizeKey(entry.id) : '';
-    if (norm === cNorm || (idNorm && norm === idNorm) || (orchKey && (orchKey === cNorm || orchKey === idNorm))) {
+    if (queryKeys.some(k => k === cNorm || (idNorm && k === idNorm))) {
       return entry;
     }
-    const prefixLen = Math.max(
-      norm.startsWith(cNorm + ' ') ? cNorm.length : 0,
-      idNorm && norm.startsWith(idNorm + ' ') ? idNorm.length : 0,
-    );
+    let prefixLen = 0;
+    for (const k of queryKeys) {
+      if (k.startsWith(cNorm + ' ')) prefixLen = Math.max(prefixLen, cNorm.length);
+      if (idNorm && k.startsWith(idNorm + ' ')) prefixLen = Math.max(prefixLen, idNorm.length);
+    }
     if (prefixLen > 0) candidates.push({ entry, prefixLen });
   }
   if (!candidates.length) return null;
@@ -435,7 +454,8 @@ export function resolveModelPricing(model, atMs = Date.now(), options = null) {
   const canonical = base?.canonical || text;
   const weightRule = matchedRule || (base?.canonical ? RULES.find(r => r.canonical === base.canonical) : null);
   const defaultWeight = weightRule?.quotaWeight ?? 1;
-  const overrideRaw = overrides?.[canonical] || overrides?.[text];
+  const aliasOverride = (weightRule?.aliases || []).map(a => overrides?.[a]).find(Boolean);
+  const overrideRaw = overrides?.[canonical] || aliasOverride || overrides?.[text];
   const override = sanitizeOverride(overrideRaw);
   if (override) {
     return {
@@ -464,7 +484,7 @@ const TITLE_WORDS = new Map([
   ['gemini', 'Gemini'], ['claude', 'Claude'], ['gpt', 'GPT'], ['oss', 'OSS'], ['openai', 'OpenAI'],
   ['flash', 'Flash'], ['pro', 'Pro'], ['lite', 'Lite'], ['ultra', 'Ultra'], ['nano', 'Nano'], ['mini', 'Mini'], ['omni', 'Omni'],
   ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'],
-  ['carbon', 'Carbon'], ['argon', 'Argon'], ['neon', 'Neon'], ['hydrogen', 'Hydrogen'],
+  ['carbon', 'Carbon'], ['argon', 'Argon'], ['neon', 'Neon'], ['hydrogen', 'Hydrogen'], ['helium', 'Helium'],
 ]);
 
 export function canonicalModelName(model, pricingOptions = null) {
@@ -564,7 +584,7 @@ export function groupReferenceModels(group, atMs = Date.now(), pricingOptions) {
   const name = String(group?.name || '').toLowerCase();
   if (!seen.size) {
     if (/gemini/.test(id) || /gemini/.test(name)) {
-      for (const m of ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Gemini 4 Argon', 'Gemini 4 Hydrogen', 'Gemini 3.8 Flash']) add(m);
+      for (const m of ['Gemini Neon', 'Gemini Carbon', 'Gemini Argon', 'Gemini Hydrogen', 'Gemini Helium', 'Gemini 3.8 Flash']) add(m);
     } else if (/3p|claude|gpt/.test(id) || /claude|gpt/.test(name)) {
       for (const m of ['Claude Opus 5.5', 'Claude Sonnet 5.5', 'GPT-OSS 120B']) add(m);
     }
@@ -689,7 +709,11 @@ export class PricingStore {
     if (typeof model !== 'string' || !model.trim() || model.length > 120) throw new Error('Invalid model name');
     const clean = sanitizeOverride(rates);
     if (!clean) throw new Error('Invalid pricing values');
-    state.overrides[model.trim()] = clean;
+    const key = model.trim();
+    const rule = RULES.find(r => r.canonical === key || r.aliases?.includes(key));
+    const targetKey = rule?.canonical || key;
+    if (rule?.aliases) for (const a of rule.aliases) delete state.overrides[a];
+    state.overrides[targetKey] = clean;
     await this.persist();
     return { ok: true, ...(await this.snapshot()) };
   }
@@ -697,7 +721,13 @@ export class PricingStore {
   async clearOverride(model) {
     const state = await this.load();
     if (typeof model !== 'string' || !model.trim()) throw new Error('Invalid model name');
-    delete state.overrides[model.trim()];
+    const key = model.trim();
+    delete state.overrides[key];
+    const rule = RULES.find(r => r.canonical === key || r.aliases?.includes(key));
+    if (rule) {
+      delete state.overrides[rule.canonical];
+      if (rule.aliases) for (const a of rule.aliases) delete state.overrides[a];
+    }
     await this.persist();
     return { ok: true, ...(await this.snapshot()) };
   }
