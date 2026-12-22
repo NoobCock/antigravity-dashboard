@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.3 — 2026-12-22
+
+- Update `parseGooglePricingMarkdown` to parse Google's migrated plain Markdown + HTML `<table>` pricing format and `{#anchor}` headings alongside the legacy `{% table %}` syntax, while preserving built-in canonical model names (e.g., `Gemini 4 Carbon`) when matched by model ID so existing overrides and usage grouping stay unified.
+
 ## 0.14.2 — 2026-12-22
 
 - Prefer real server-billed prompt tokens (`inputTokens + cacheReadTokens + cacheWriteTokens` from `lastChat.usage`) over the host's inflated `Math.ceil(byteLen / 3.0)` estimate when computing `Context window` usage, adjusting `tokenBreakdown` proportionally and falling back to the host estimate only when usage is absent or right after `/compact`.
